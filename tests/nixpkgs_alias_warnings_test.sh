@@ -43,9 +43,8 @@ need() {
 	fi
 }
 
-need "$root/system76_thelio_nixos/configuration.nix" \
-	"thelio installs antigravity-cli" \
-	'(^|[^[:alnum:]_-])antigravity-cli([^[:alnum:]_-]|$)'
+# Thelio dropped the Nixpkgs antigravity-cli on 2026-11-26 in favor of the newer
+# upstream self-installed agy, so only Framework still installs it from Nixpkgs.
 need "$root/framework-nixos/configuration.nix" \
 	"framework installs antigravity-cli" \
 	'(^|[^[:alnum:]_-])antigravity-cli([^[:alnum:]_-]|$)'

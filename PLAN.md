@@ -56,6 +56,13 @@
       `mechatron_vendor_test.sh` (vendored files differ from Mechatron Prime
       76235ec) and `nixpkgs_alias_warnings_test.sh` ("thelio installs
       antigravity-cli"). (2026-11-28 01:50 EST)
+- [x] Fix the antigravity-cli check: Thelio dropped the Nixpkgs package on
+      2026-11-26 for the newer upstream self-installed agy, so only Framework
+      is still required to install it. (2026-11-28 11:30 EST)
+- [ ] Re-vendor Mechatron Prime once its provenance work lands: commit 1a01ef0
+      vendored nine files from the source repo's uncommitted working tree, so
+      no source commit matches their digests. Requested from the
+      mechatron-prime agent 2026-11-28.
 - [x] Build and activate Framework generation 122 (`26.05.20261105.c56a87d`).
       The live and boot profiles match, `cosmocc` runs from the system profile,
       and systemd reports no failed units. Kernel 6.18.60 takes effect on the
