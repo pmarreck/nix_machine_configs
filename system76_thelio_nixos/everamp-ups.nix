@@ -4,6 +4,7 @@ let
   lua = pkgs.luajit.withPackages (ps: [ ps.cjson ]);
   nut = config.power.ups.package;
   mode = if cfg.shutdownEnabled then "ARMED" else "OBSERVATION ONLY: automatic shutdown disabled";
+  herdrCore = pkgs.callPackage ../packages/herdr-core.nix { };
   userNotice = pkgs.writeShellScript "everamp-user-notice" ''
     event="$1"
     message="$2"
@@ -20,14 +21,12 @@ let
     done
     # Durable per-project notes reach active agent hooks without editing any
     # human's draft. An idle harness may not consume its note until reactivated.
+    # Agents run under the Herdr TUI server or herdr-core; the helper asks both.
     writer=/home/pmarreck/Code/llm_skills/llmsend/scripts/write-note
     if test -x "$writer"; then
-      ${pkgs.coreutils}/bin/timeout 5 ${herdrPackage}/bin/herdr agent list |
-        ${pkgs.jq}/bin/jq -r '.result.agents[] | .cwd // empty' |
-        ${pkgs.coreutils}/bin/sort -u |
+      ${pkgs.bash}/bin/bash ${./ups/agent-projects.sh} ${herdrPackage}/bin/herdr \
+        ${herdrCore}/bin/hc ${pkgs.jq}/bin/jq ${pkgs.coreutils}/bin/timeout /home/pmarreck |
         while IFS= read -r project; do
-          case "$project" in /home/pmarreck|/home/pmarreck/*) ;; *) continue ;; esac
-          test -d "$project" || continue
           printf '%s\n' "$message" | ${pkgs.coreutils}/bin/timeout 5 "$writer" \
             --inbox "$project/inbox" --sender ups@thelio-nixos \
             --recipient "$(basename "$project")" --subject "Thelio UPS: $event" \
