@@ -162,7 +162,10 @@ in
       code = "/home/pmarreck";
     };
     wakeProjects = [ "*" ];
-    terminalWakeProjects = [ "*" ];
+    # Terminal wakes are off until the herdr-core wake checks for a draft. A live test
+    # (2026-11-28) showed `hc send` holds only 60 s after a person's last key, then pastes
+    # onto an unsent draft and presses Enter. Durable inbox notices stay on.
+    terminalWakeProjects = [ ];
   };
 
   # Overlays

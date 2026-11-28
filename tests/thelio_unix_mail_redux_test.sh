@@ -45,7 +45,9 @@ assert_json '.trustUnsignedHumanMail' 'true' \
 assert_json '.allowDetachedCodexWake' 'false' \
 	'failed detached Codex terminal wake remains disabled'
 assert_json '.wakeProjects | join(",")' '*' 'all project mailboxes are eligible for conservative idle wakeup'
-assert_json '.terminalWakeProjects | join(",")' '*' 'automatic ANSI-aware Herdr wakes explicitly authorized'
+# Off until the herdr-core wake checks for an unsent draft: hc send merges into one
+# left longer than its 60-second hold (live test, 2026-11-28).
+assert_json '.terminalWakeProjects | join(",")' '' 'terminal wakes off pending a draft-safe herdr-core wake'
 assert_json '.herdrWakeCommand | startswith("/nix/store/") and endswith("/bin/llmsend-notify-session")' 'true' \
 	'guarded wake helper is Nix-pinned'
 assert_json '.herdrSocket' '/home/pmarreck/.config/herdr/herdr.sock' 'mail watcher uses the intended Herdr socket'
