@@ -70,6 +70,21 @@ for host in thelio-nixos framework-nixos; do
 	fi
 done
 
+# Thelio's mail watcher finds and wakes herdr-core agents: it names hc, and its pinned
+# llmsend wake helper carries the herdr-core backend.
+mail="$(nix eval --json "$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.services.unix-mail-redux-watch.environment" \
+	--apply 'e: { hc = e.POST_HC; wake = e.POST_HERDR_WAKE; }' 2>/dev/null)"
+mail_hc="$(jq -r '.hc // empty' <<<"$mail" 2>/dev/null)"
+mail_wake="$(jq -r '.wake // empty' <<<"$mail" 2>/dev/null)"
+if [[ $mail_hc == /nix/store/*-herdr-core-0.1.22/bin/hc ]] &&
+	nix build --no-link "$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.units.\"unix-mail-redux-watch.service\".unit" >/dev/null 2>&1 &&
+	rg -q 'exec "\$BASH" "\$script_dir/hc-notify"' "$mail_wake" &&
+	[ -f "$(sed -n 's/^export LLMSEND_SCRIPT_DIR=//p' "$mail_wake")/hc-notify" ]; then
+	pass 'thelio mail watcher names herdr-core hc and its wake helper has the herdr-core backend'
+else
+	fail "thelio mail watcher must set POST_HC to herdr-core's hc and pin an llmsend wake helper with hc-notify (got: ${mail:-evaluation failed})"
+fi
+
 if [ -f "$MODULE" ] && ! rg -q 'herdr-core serve' "$MODULE"; then
 	pass 'the module leaves the server lifecycle to herdr-core (no second server unit)'
 else

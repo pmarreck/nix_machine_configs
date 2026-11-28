@@ -155,6 +155,8 @@ in
     # wakes on 2026-09-10. This is advisory draft protection, not an atomic lock.
     herdrCommand = "${inputs.herdr.packages.${system}.herdr}/bin/herdr";
     herdrSocket = "/home/pmarreck/.config/herdr/herdr.sock";
+    # Agents also run under herdr-core; find and wake them through its hc.
+    hcCommand = "${pkgs.callPackage ../packages/herdr-core.nix { }}/bin/hc";
     mailboxRoutes = {
       einstein = "/home/pmarreck";
       code = "/home/pmarreck";
