@@ -88,6 +88,24 @@
       codexApp = pkgs.callPackage ./packages/codex-app.nix { };
       terminalBrowser = pkgs.callPackage ./packages/terminal-browser.nix { };
       tode = pkgs.callPackage ./packages/tode.nix { };
+      herdrCore = pkgs.callPackage ./packages/herdr-core.nix { };
+      herdrApp = pkgs.callPackage ./packages/herdr-app.nix { };
+      # The core reports its version; the app lists its commands without a window.
+      herdrCoreSmoke = pkgs.runCommand "herdr-core-smoke-${herdrCore.version}" {
+        nativeBuildInputs = [ herdrCore ];
+      } ''
+        test "$(hc --version)" = "hc ${herdrCore.version}"
+        touch "$out"
+      '';
+      herdrAppSmoke = pkgs.runCommand "herdr-app-smoke-${herdrApp.version}" {
+        nativeBuildInputs = [ herdrApp pkgs.jq ];
+      } ''
+        export HOME="$TMPDIR/home" XDG_CONFIG_HOME="$TMPDIR/home/config"
+        mkdir -p "$HOME"
+        test "$(herdr-app --version)" = "herdr-app ${herdrApp.version}"
+        herdr-app commands | jq -e '[.[].name] | index("space.new") and index("tab.new")' >/dev/null
+        touch "$out"
+      '';
       herdrPackage = inputs.herdr.packages.${system}.herdr;
       herdrHookRuntime = import ./packages/herdr-hook-runtime.nix {
         inherit pkgs;
@@ -198,6 +216,8 @@
         terminal-browser = terminalBrowser;
         hunk = hunkPackage;
         inherit tmog tode;
+        herdr-core = herdrCore;
+        herdr-app = herdrApp;
       };
       checks.${system} = {
         herdr-hook-runtime = herdrHookRuntime.check;
@@ -206,6 +226,8 @@
         hunk = hunkSmoke;
         tmog = tmogSmoke;
         tode = todeSmoke;
+        herdr-core = herdrCoreSmoke;
+        herdr-app = herdrAppSmoke;
       };
 
       nixosConfigurations = {

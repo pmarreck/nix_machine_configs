@@ -113,6 +113,7 @@ in
     [ # Include the results of the hardware scan.
       ./hardware-configuration.nix
       ./low-memory-notify.nix
+      ../herdr-core-app.nix # herdr-core and the Herdr desktop app
       inputs.nixos-hardware.nixosModules.framework-16-7040-amd
     ];
 
