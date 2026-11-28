@@ -88,6 +88,19 @@ else
 	fail "thelio mail watcher must set POST_HC to herdr-core's hc and pin an llmsend wake helper with hc-notify (got: ${mail:-evaluation failed})"
 fi
 
+rules="$(nix eval --json "$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.user.tmpfiles.users.pmarreck.rules" 2>/dev/null)"
+# The linked file's contents, read at evaluation time (it is a small text file).
+cfg_text="$(nix eval --raw "$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.user.tmpfiles.users.pmarreck.rules" \
+	--apply 'r: let rule = builtins.head (builtins.filter (x: builtins.match "L\\+ %h/.config/herdr-core/config.toml .*" x != null) r);
+		    prefix = "L+ %h/.config/herdr-core/config.toml - - - - ";
+		# substring keeps the string context that pure evaluation needs to read a store path.
+		in builtins.readFile (builtins.substring (builtins.stringLength prefix) 4096 rule)' 2>/dev/null)"
+if rg -q '^notes = false$' <<<"$cfg_text" && rg -q '^draft_wait = 600$' <<<"$cfg_text"; then
+	pass 'herdr-core config turns its own notes off and holds sends 10 minutes for a draft'
+else
+	fail "thelio must link ~/.config/herdr-core/config.toml with notes = false and draft_wait = 600 (got: ${rules:-evaluation failed})"
+fi
+
 if [ -f "$MODULE" ] && ! rg -q 'herdr-core serve' "$MODULE"; then
 	pass 'the module leaves the server lifecycle to herdr-core (no second server unit)'
 else
