@@ -172,11 +172,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795896531,
-        "narHash": "sha256-YTqpQPbiqzQdCgJB8jIzkqBS53fg9Ueuzrne87ekm98=",
+        "lastModified": 1795904008,
+        "narHash": "sha256-L7WURoJBh0GtLMREsnwyANyZxJyZXJ5zFE0JSvtk71o=",
         "owner": "pmarreck",
         "repo": "llmsend",
-        "rev": "d2fb3e7d39365e081ab4c1b4460ea069c737d959",
+        "rev": "6b9facf105c689fbf4e98f7d05e564e8b6c5477d",
         "type": "github"
       },
       "original": {
@@ -654,11 +654,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795896620,
-        "narHash": "sha256-34SE8TBAk+V6VfVtfAR7lgA8EIXS2rR/ZzcpGcBhJ0Q=",
+        "lastModified": 1795904412,
+        "narHash": "sha256-SOnab3DsH9q/ZModiWxVuFZAGUrx/Qj3Oz3umhRcOoQ=",
         "owner": "pmarreck",
         "repo": "unix_mail_redux",
-        "rev": "a628d18339574a159b28d5b3efab9809c2c7908b",
+        "rev": "5304ffdcff190edc19f92ee6bd574f366c573976",
         "type": "github"
       },
       "original": {

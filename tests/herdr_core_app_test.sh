@@ -81,9 +81,11 @@ if [[ $mail_hc == /nix/store/*-herdr-core-0.1.22/bin/hc ]] &&
 	rg -q 'exec "\$BASH" "\$script_dir/hc-notify"' "$mail_wake" &&
 	mail_scripts="$(sed -n 's/^export LLMSEND_SCRIPT_DIR=//p' "$mail_wake")" &&
 	[ -f "$mail_scripts/hc-notify" ] && [ -f "$mail_scripts/hc_composer.lua" ] &&
-	rg -q 'hc_composer_cli.lua' "$mail_scripts/hc-notify"; then
-	# hc send alone merges into a draft left over 60 s; the helper must check the composer.
-	pass 'thelio mail watcher names herdr-core hc and its wake helper checks for a draft'
+	rg -q 'hc_composer_cli.lua' "$mail_scripts/hc-notify" &&
+	rg -qF "'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)'" "$mail_scripts/hc_composer.lua"; then
+	# hc send alone merges into a draft left over 60 s; the helper must check the composer,
+	# and know Antigravity's empty-composer placeholder or every wake to Antigravity defers.
+	pass 'thelio mail watcher names herdr-core hc and its wake helper checks for a draft (Antigravity too)'
 else
 	fail "thelio mail watcher must set POST_HC to herdr-core's hc and pin an llmsend wake helper with hc-notify (got: ${mail:-evaluation failed})"
 fi
