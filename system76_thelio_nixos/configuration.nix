@@ -162,10 +162,10 @@ in
       code = "/home/pmarreck";
     };
     wakeProjects = [ "*" ];
-    # Terminal wakes are off until the herdr-core wake checks for a draft. A live test
-    # (2026-11-28) showed `hc send` holds only 60 s after a person's last key, then pastes
-    # onto an unsent draft and presses Enter. Durable inbox notices stay on.
-    terminalWakeProjects = [ ];
+    # herdr-core's `hc send` alone merges a wake into a draft left over 60 s (live test,
+    # 2026-11-28), so the pinned llmsend wakes only after two reads show an empty
+    # composer and cancels inside herdr-core's hold; anything else defers.
+    terminalWakeProjects = [ "*" ];
   };
 
   # Overlays
