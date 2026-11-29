@@ -177,6 +177,7 @@ in
     pulseaudio # paplay CLI for WSLg audio playback
     zed-editor
     zellij
+    shellcheck # The shared agent shellcheck-gate hook fails open without it
     sniffnet
     zip
   ]);
