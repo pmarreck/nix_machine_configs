@@ -597,7 +597,15 @@ in
         # Defence-in-depth only — ZFS cgroup I/O attribution is not trusted on
         # this host (same reason PSI is unusable here).
         IOWeight = 25; # was 50
-        TasksMax = 8192;
+        # Sized for max-jobs=16 x cores=8 on a 128-CPU host with 4x burst
+        # margin, while keeping a bounded fork-bomb ceiling well below upstream
+        # Nix's 1048576. Measured 2026-11-28: 8192 hit 1,819 kernel fork
+        # rejections (pids.events: max 1819) during concurrent Zig builds
+        # because Zig 0.16 `zig build -j<N>` caps build-runner steps without
+        # forwarding `-j` to child `zig` compiler invocations, each of which
+        # spawns ~127 threads (host CPU count). CPUQuota and MemoryMax remain
+        # the primary desktop-protection caps.
+        TasksMax = 65536;
       };
 
       # ORCHESTRATION AND FLAKE EVALUATION ONLY — explicitly NOT a builder
