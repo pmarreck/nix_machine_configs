@@ -24,11 +24,11 @@ Migrate the **thelio** NixOS host (`system76_thelio_nixos/`) from imperative `ni
 
 ## 0. Pre-flight — file tracking & impurity audit (do FIRST)
 
-Flakes evaluate **only git-tracked files**. jj colocated repos: any `jj` command snapshots the working copy into a git commit, so a newly created `flake.nix` becomes visible after the next `jj` invocation.
+Flakes evaluate **only git-tracked files**. A newly created file, `flake.nix` included, stays invisible until `git add`.
 
 - [ ] **Every imported/read path is git-tracked** — verified all present & tracked: `hardware-configuration.nix` (imported), `zfs.nix` (imported), `firefox-overlay.nix` (overlay), `packages/default.nix` + `packages/adi1090x-plymouth` (overlay), `key-rebel-moon.nix` + `tech-alive.nix` (callPackage), the three root symlinks. Re-verify after any `mv`/rename — one untracked file aborts the whole eval.
-- [ ] **Current dirty working copy is fine.** `jj status` shows `M …/configuration.nix` (this session's stable-pin edit). Flakes see *modifications to tracked files*; they only miss *untracked new files*. `nix.settings.warn-dirty = false` (line 1701) already suppresses the warning.
-- [ ] **Bookmark:** main is `yolo`. Do flake work there.
+- [ ] **Current dirty working copy is fine.** `git status` shows `M …/configuration.nix` (this session's stable-pin edit). Flakes see *modifications to tracked files*; they only miss *untracked new files*. `nix.settings.warn-dirty = false` (line 1701) already suppresses the warning.
+- [ ] **Branch:** main is `yolo`. Do flake work there.
 - [ ] **All angle-bracket `<…>` NIX_PATH lookups** (break under pure eval): line **29** `import <nixos-unstable>` → `inputs.nixpkgs`; line **50** `import <nixos-master>` → `inputs.nixpkgs-master` (or dropped). `packages/adi1090x-plymouth` line 2 `pkgs ? import <nixpkgs> {}` is an inert default arg (callPackage passes `pkgs`) — tidy but harmless. No `<nixpkgs>`/`<nixos-stable>`/`<nixos-hardware>` remain in main config.
 - [ ] **Experimental features already live** — `nix.settings.experimental-features = [ "nix-command" "flakes" ]` (line 1700). Fallback: `--extra-experimental-features 'nix-command flakes'` on the first build.
 
@@ -79,7 +79,7 @@ Create `/etc/nixos/flake.nix` at the repo root (so `--flake /etc/nixos#thelio-ni
 - **Why NOT pass `pkgs` in specialArgs:** let the module system build base `pkgs` from `nixpkgs.config`/`nixpkgs.overlays` so `allowUnfree` (419), `permittedInsecurePackages` (121–124), and both overlays (116–117) keep working.
 - **Exact-rev `stable` alt:** `nixpkgs-2605.url = "github:NixOS/nixpkgs/721be2608f425037939026ef94839680fe67b9a4";`
 
-Steps: create `flake.nix` → `jj status` (snapshot so the flake sees itself; confirm `git ls-files | rg flake.nix`) → `nix flake lock /etc/nixos` → `jj status` again (track `flake.lock`) → `mv ~/.Trash/` the tracked `flake.nix.old_attempt` + `flake.lock.old_attempt` (nixos-22.05/home-manager cruft) → `jj status`.
+Steps: create `flake.nix` → `git add flake.nix` (so the flake sees itself; confirm `git ls-files | rg flake.nix`) → `nix flake lock /etc/nixos` → `git add flake.lock` → `mv ~/.Trash/` the tracked `flake.nix.old_attempt` + `flake.lock.old_attempt` (nixos-22.05/home-manager cruft) → `git status`.
 
 ---
 
@@ -106,7 +106,7 @@ Steps: create `flake.nix` → `jj status` (snapshot so the flake sees itself; co
 
 - [ ] Prior channel-based generation stays in GRUB (`configurationLimit = 10`, line 171) — pick it at the menu, instant.
 - [ ] Keep channels subscribed until N≈3 successful flake boots (a channel-based `sudo nixos-rebuild boot` stays a working escape hatch).
-- [ ] Config revert: `jj` the flake edits away, `sudo nixos-rebuild boot` old-style.
+- [ ] Config revert: `git revert` the flake edits, `sudo nixos-rebuild boot` old-style.
 - [ ] After N good boots: optionally `sudo nix-channel --remove nixos-unstable nixos-master nixos-stable nixos-hardware` and prune comments — the deliberate point of no easy return.
 
 ---
@@ -126,7 +126,7 @@ Steps: create `flake.nix` → `jj status` (snapshot so the flake sees itself; co
 
 ## 6. Risks & footguns
 
-- **Untracked-file eval death** (#1 gotcha): new files invisible until a `jj` snapshot. Always `jj status` + `git ls-files | rg <name>` before building. Symptom: `error: … No such file or directory` for a file that plainly exists.
+- **Untracked-file eval death** (#1 gotcha): new files invisible until `git add`. Always `git status` + `git ls-files | rg <name>` before building. Symptom: `error: … No such file or directory` for a file that plainly exists.
 - **The two impure fetches (§0):** most likely first-build failures. Fix, or `--impure` stopgap.
 - **NIX_PATH removal:** `<nixpkgs>` gone under `--flake`; interactive `nix-shell -p`/scripts change — use `nix run nixpkgs#…` / a registry entry.
 - **`master` drift:** on an unstable base, `nixpkgs/master` can eval-break — folding into `unstable` (dec 3b) shrinks the surface.
