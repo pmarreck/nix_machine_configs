@@ -46,10 +46,13 @@ case "$action" in
 		drain_owner="${SUDO_USER:-${USER:-$(id -un)}}"
 		admission_drain_lock admission_gate exclusive || exit 1
 		lease_id=''
-		admission_drain_begin lease_id "$(admission_drain_dir)" "$drain_owner" "$drain_seconds" "$drain_now"
-		drain_status=$?
+		if admission_drain_begin lease_id "$(admission_drain_dir)" "$drain_owner" "$drain_seconds" "$drain_now"; then
+			drain_status=0
+		else
+			drain_status=$?
+		fi
 		# shellcheck disable=SC2154 # populated by admission_drain_lock's nameref
-		exec {admission_gate}>&-
+		exec {admission_gate}<&-
 		case "$drain_status" in
 			0) jq -cn --arg id "$lease_id" --arg owner "$drain_owner" --argjson now "$drain_now" --argjson seconds "$drain_seconds" \
 				'{status:"ok",action:"drain-start",lease_id:$id,owner:$owner,created_at:$now,expires_at:($now+$seconds)}' ;;
@@ -72,10 +75,13 @@ case "$action" in
 		[ -n "$lease_id" ] || { printf 'drain-release: --lease-id is required\n' >&2; exit 2; }
 		drain_owner="${SUDO_USER:-${USER:-$(id -un)}}"
 		admission_drain_lock admission_gate exclusive || exit 1
-		admission_drain_end "$(admission_drain_dir)" "$lease_id" "$drain_owner"
-		drain_status=$?
+		if admission_drain_end "$(admission_drain_dir)" "$lease_id" "$drain_owner"; then
+			drain_status=0
+		else
+			drain_status=$?
+		fi
 		# shellcheck disable=SC2154 # populated by admission_drain_lock's nameref
-		exec {admission_gate}>&-
+		exec {admission_gate}<&-
 		case "$drain_status" in
 			0) jq -cn --arg id "$lease_id" '{status:"ok",action:"drain-release",lease_id:$id}' ;;
 			2) printf 'drain-release: lease id or owner does not match\n' >&2; exit 1 ;;

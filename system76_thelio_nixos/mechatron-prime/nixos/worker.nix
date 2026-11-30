@@ -18,6 +18,8 @@ let
     ''{"state":"running","changed_at":"activation"}'';
   initialRuntimeApprovals = pkgs.writeText "mechatron-runtime-approvals.json"
     ''{"schema":"mechatron-runtime-approvals/v1","approvals":{}}'';
+  initialCacheApprovals = pkgs.writeText "mechatron-cache-approvals.json"
+    ''{"schema":"mechatron-cache-approvals/v1","approvals":[]}'';
   initialScheduling = pkgs.writeText "mechatron-scheduling.json"
     ''{"schema":"mechatron-scheduling/v1","expires_at":0,"projects":[]}'';
 in
@@ -40,10 +42,8 @@ rec {
   };
 
   systemd.tmpfiles.rules = [
-    # One stable lock inode serializes the expiring drain with CI and local
-    # build-slot claims. Clients may flock/read but cannot replace the file.
-    "d /run/mechatron-prime 0755 root root - -"
-    "f /run/mechatron-prime/admission.lock 0644 root root - -"
+    "d /run/mechatron-prime-admission 0755 root root - -"
+    "f /run/mechatron-prime-admission/admission.lock 0644 root root - -"
     "d /etc/mechatron-prime 0710 root mechatron-prime - -"
     "d ${legacyTargetDirectory} 0750 root mechatron-prime - -"
     "z /etc/nix/netrc 0640 root mechatron-prime - -"
@@ -67,6 +67,8 @@ rec {
     "C /var/lib/mechatron-prime/control.json 0640 root mechatron-prime - ${initialControl}"
     "z /var/lib/mechatron-prime/control.json 0640 root mechatron-prime - -"
     "C /etc/mechatron-prime/runtime-approvals.json 0640 root mechatron-prime - ${initialRuntimeApprovals}"
+    "C /etc/mechatron-prime/cache-approvals.json 0640 root mechatron-prime - ${initialCacheApprovals}"
+    "z /etc/mechatron-prime/cache-approvals.json 0640 root mechatron-prime - -"
     "C /etc/mechatron-prime/scheduling.json 0640 root mechatron-prime - ${initialScheduling}"
   ] ++ legacyTargetSeedRules;
 
@@ -109,9 +111,10 @@ rec {
       # CI must remain independent of Garnix even while the global host
       # configuration still lists its soon-to-disappear substituter.
       MECHATRON_SUBSTITUTERS = "http://100.96.171.61:8080/fleet https://cache.nixos.org/";
-      # Keep fleet CI honest while native Zig flakes are audited for explicit
-      # baseline CPUs. The local Nix store still reuses successful builds.
-      MECHATRON_CACHE_PUSH = "false";
+      # Publish only reviewed exact revisions while native CPU baselines are
+      # audited. The root-owned registry starts empty and survives activation.
+      MECHATRON_CACHE_PUSH = "approved";
+      MECHATRON_CACHE_APPROVALS_FILE = "/etc/mechatron-prime/cache-approvals.json";
     };
 
     serviceConfig = {

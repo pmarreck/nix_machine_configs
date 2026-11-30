@@ -3,7 +3,7 @@
 # Callers must hold the global flock while checking this state and claiming.
 
 admission_drain_dir() {
-	printf '%s\n' "${MECHATRON_ADMISSION_DIR:-/run/mechatron-prime}"
+	printf '%s\n' "${MECHATRON_ADMISSION_DIR:-/run/mechatron-prime-admission}"
 }
 
 # Return 0 for an active lease, 1 when admission is open, and 2 for invalid
@@ -12,8 +12,9 @@ admission_drain_active() {
 	local dir="${1:-$(admission_drain_dir)}" now="${2:-${MECHATRON_NOW_EPOCH:-$(date -u +%s)}}" lease
 	lease="$dir/drain.json"
 	[[ "$now" =~ ^[0-9]+$ ]] || return 2
+	[[ ! -L "$lease" ]] || return 2
 	[[ -e "$lease" ]] || return 1
-	[[ -f "$lease" && ! -L "$lease" ]] || return 2
+	[[ -f "$lease" ]] || return 2
 	# One explicit projection makes malformed JSON, extra value streams and type
 	# coercions fail closed.
 	jq -e -s 'length == 1 and
@@ -29,12 +30,11 @@ admission_drain_active() {
 	(( expires > now ))
 }
 
-# Open the stable root-owned lock inode. Admission clients need only a shared
-# read lock; lease mutations request the exclusive read/write lock. The parent
-# directory is root-owned and non-writable by clients.
+# Readers need only shared access to the root-owned inode. Lease mutations
+# require an exclusive read/write lock. The parent is not writable by clients.
 admission_drain_lock() {
 	local -n fd_out="$1"
-	local mode="${2:-shared}" path
+	local path mode="${2:-shared}"
 	path="$(admission_drain_dir)/admission.lock"
 	[[ -f "$path" && ! -L "$path" ]] || return 1
 	case "$mode" in

@@ -29,6 +29,10 @@ if ! declare -F prioritize_queue_batch >/dev/null; then
 	# shellcheck disable=SC1090
 	source "${MECHATRON_PRIORITY_LIB:-$script_dir/admission_priority.bash}" || exit 1
 fi
+if ! declare -F cache_revision_approved >/dev/null; then
+	# shellcheck disable=SC1090
+	source "${MECHATRON_CACHE_POLICY_LIB:-$script_dir/cache_policy.bash}" || exit 1
+fi
 
 umask 027
 state_dir="${MECHATRON_STATE_DIR:-/var/lib/mechatron-prime}"
@@ -71,7 +75,8 @@ tarball_cache_dir="${MECHATRON_TARBALL_CACHE_DIR-}"
 tarball_cache_pack_limit="${MECHATRON_TARBALL_CACHE_PACK_LIMIT:-50}"
 tarball_cache_repack_timeout="${MECHATRON_TARBALL_CACHE_REPACK_TIMEOUT_SECONDS:-600}"
 tarball_cache_lock="$state_dir/.tarball-cache.lock"
-cache_push="${MECHATRON_CACHE_PUSH:-true}"
+cache_push="${MECHATRON_CACHE_PUSH:-false}"
+cache_approvals="${MECHATRON_CACHE_APPROVALS_FILE:-/etc/mechatron-prime/cache-approvals.json}"
 substituters="${MECHATRON_SUBSTITUTERS:-}"
 nix_options=()
 if [ -n "$substituters" ]; then
@@ -101,7 +106,7 @@ case "$prefetch_timeout" in
 	""|*[!0-9]*|0) printf 'Invalid prefetch timeout\n' >&2; exit 1 ;;
 esac
 case "$cache_push" in
-	true|false) ;;
+	true|false|approved) ;;
 	*) printf 'Invalid cache-push setting\n' >&2; exit 1 ;;
 esac
 if [ "${1:-}" = --admission-open ]; then
@@ -197,6 +202,18 @@ batch=""
 recovery_line=1
 recover_on_interrupt=false
 prefetch_pid=""
+provenance_work=""
+
+cleanup_provenance_work() {
+	[ -n "$provenance_work" ] || return 0
+	if [ -n "${log_file:-}" ]; then
+		printf 'removing private provenance workspace: %s\n' "$provenance_work" >> "$log_file"
+	fi
+	if rm -rf -- "$provenance_work"; then provenance_work=""; else
+		printf 'warning: could not remove private provenance workspace: %s\n' "$provenance_work" >&2
+		return 1
+	fi
+}
 
 # Keep the newest green closure of each repository, branch and target across
 # Nix garbage collection, which otherwise deletes every unrooted CI output and,
@@ -222,6 +239,7 @@ keep_target_root() {
 
 # shellcheck disable=SC2329 # invoked by EXIT trap
 cleanup_current() {
+	cleanup_provenance_work || true
 	publish_current idle >/dev/null 2>&1 || true
 	rm -f -- "$active_queue_file"
 }
@@ -293,7 +311,7 @@ while :; do
 	# so they still receive a terminal result. Collapsing here, under the claim
 	# lock and before any line numbers are handed to interrupt recovery, keeps
 	# the batch length stable.
-	# Coalescing is an optimisation, never a gate. A batch holding even one
+	# Coalescing is an optimization, never a gate. A batch holding even one
 	# malformed record cannot be parsed as a whole, so fall back to draining it
 	# uncollapsed: every record still receives its own validation verdict, and
 	# a bad record must not be able to stall the queue for everyone else.
@@ -477,6 +495,47 @@ while IFS= read -r item; do
 				failure_stage="source-fetch"
 				failure_detail="Nix returned no usable source store path"
 			else
+				provenance_options=()
+				provenance_work=""
+				build_flake="$flake"
+				provenance_marker="$source_store/.mechatron-prime/build-provenance"
+				if [ -L "$source_store/.mechatron-prime" ]; then
+					failure_stage="provenance"
+					failure_detail="source control directory is a symlink"
+				elif [ -e "$provenance_marker" ] || [ -L "$provenance_marker" ]; then
+					if [ -L "$provenance_marker" ] || [ ! -f "$provenance_marker" ] || ! cmp -s "$provenance_marker" <(printf 'build-provenance\n'); then
+						failure_stage="provenance"
+						failure_detail="invalid provenance opt-in"
+					elif [[ ! "$default_branch" =~ ^(yolo|main|master)$ ]]; then
+						failure_stage="provenance"
+						failure_detail="primary branch unavailable for provenance"
+					else
+						provenance_work=$(mktemp -d "$state_dir/work/provenance.XXXXXXXX") || exit 1
+						if [ -L "$state_dir/provenance" ] || { [ -e "$state_dir/provenance" ] && [ ! -d "$state_dir/provenance" ]; }; then
+							failure_stage="provenance"
+							failure_detail="unsafe provenance records directory"
+						elif ! mkdir -p "$state_dir/provenance" || [ -L "$state_dir/provenance/$repo_name" ] || ! mkdir -p "$state_dir/provenance/$repo_name"; then
+							failure_stage="provenance"
+							failure_detail="cannot create provenance records directory"
+						fi
+						provenance_helper="${MECHATRON_PROVENANCE_PREPARE:-$script_dir/provenance_prepare.bash}"
+						provenance_collector="${MECHATRON_PROVENANCE_COLLECTOR:-$script_dir/provenance.bash}"
+						if [ "$failure_stage" = provenance ]; then
+							:
+						elif ! job_budget_command "$job_deadline" "$runtime_limit" bash "$provenance_helper" "https://github.com/$repo.git" "$sha" "$ref" "refs/heads/$default_branch" "$source_store" "$state_dir/provenance/$repo_name" "$provenance_work" "$provenance_collector" >> "$log_file" 2>&1 {repository_lease}>&- {worker_lease}>&-; then
+							failure_stage="provenance"
+							failure_detail="source-bound provenance unavailable"
+						elif ! provenance_store=$(job_budget_command "$job_deadline" "$runtime_limit" nix store add-path "$provenance_work/input" 2>> "$log_file" {repository_lease}>&- {worker_lease}>&-) || [[ ! "$provenance_store" =~ ^/nix/store/[a-z0-9]{32}-[^/]+$ ]] || [ ! -d "$provenance_store" ] || ! job_budget_command "$job_deadline" "$runtime_limit" nix-store --add-root "$provenance_work/input-root" -r "$provenance_store" >> "$log_file" 2>&1 {repository_lease}>&- {worker_lease}>&-; then
+							failure_stage="provenance"
+							failure_detail="could not retain immutable provenance input"
+						else
+							provenance_options=(--override-input build-provenance "path:$provenance_store" --no-write-lock-file)
+							# Evaluate the exact source already compared by the collector.
+							# Opt-in projects must not depend on Git-only self.rev metadata.
+							build_flake="path:$source_store"
+						fi
+					fi
+				fi
 				manifest_targets_file="$source_store/.mechatron-prime/targets"
 				legacy_targets_file="$legacy_targets_dir/$repo_name.targets"
 				targets_file=""
@@ -523,7 +582,7 @@ while IFS= read -r item; do
 					done < "$targets_file"
 				fi
 
-				if [ "$failure_stage" = "target-manifest" ]; then
+				if [ "$failure_stage" = "target-manifest" ] || [ "$failure_stage" = "provenance" ]; then
 					:
 				elif [ -n "$invalid_target" ]; then
 					failure_stage="target-validation"
@@ -550,7 +609,7 @@ while IFS= read -r item; do
 							date -u +%Y-%m-%dT%H:%M:%SZ
 						} >> "$log_file"
 						MECHATRON_CURRENT_REPO_NAME="$repo_name" job_budget_command "$job_deadline" "$runtime_limit" \
-							nix build "${nix_options[@]}" --no-link --print-out-paths "$flake#$target" \
+							nix build "${nix_options[@]}" "${provenance_options[@]}" --no-link --print-out-paths "$build_flake#$target" \
 							> "$target_paths" 2>> "$log_file" {repository_lease}>&- {worker_lease}>&-
 						build_status=$?
 						target_status=success
@@ -599,6 +658,7 @@ while IFS= read -r item; do
 							>> "$target_results_file" || exit 1
 					done < "$target_list"
 				fi
+				cleanup_provenance_work || true
 			fi
 			fi
 		fi
@@ -611,7 +671,17 @@ while IFS= read -r item; do
 			failure_detail="build produced no output paths"
 		else
 			sort -u "$paths_file" > "$paths_file.sorted"
+			publish_cache=false
 			if [ "$cache_push" = true ]; then
+				publish_cache=true
+			elif [ "$cache_push" = approved ]; then
+				if cache_revision_approved "$cache_approvals" "$repo" "$sha"; then
+					publish_cache=true
+				else
+					printf 'Cache publication skipped: no valid approval for %s at %s\n' "$repo" "$sha" >> "$log_file"
+				fi
+			fi
+			if [ "$publish_cache" = true ]; then
 				MECHATRON_CURRENT_REPO_NAME="$repo_name" job_budget_command "$job_deadline" "$runtime_limit" attic push --stdin local:fleet \
 					< "$paths_file.sorted" >> "$log_file" 2>&1 {repository_lease}>&- {worker_lease}>&-
 				attic_status=$?

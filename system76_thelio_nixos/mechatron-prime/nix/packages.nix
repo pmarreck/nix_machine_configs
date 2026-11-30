@@ -53,7 +53,13 @@ let
     excludeShellChecks = [ "SC2329" ];
     runtimeInputs = [
       pkgs.attic-client
+      pkgs.bash
       pkgs.coreutils
+      pkgs.diffutils
+      pkgs.findutils
+      pkgs.git
+      pkgs.gnugrep
+      pkgs.gnutar
       pkgs.jq
       pkgs.nix
       pkgs.sqlite
@@ -72,6 +78,12 @@ let
       + builtins.readFile ../scripts/admission_priority.bash
       + "\n"
       + builtins.readFile ../scripts/queue_claim.bash
+      + "\n"
+      + builtins.readFile ../scripts/cache_policy.bash
+      + "\n"
+      + ''export MECHATRON_PROVENANCE_PREPARE=${../scripts/provenance_prepare.bash}
+          export MECHATRON_PROVENANCE_COLLECTOR=${../scripts/provenance.bash}
+        ''
       + "\n"
       + builtins.readFile ../scripts/worker.bash;
   };

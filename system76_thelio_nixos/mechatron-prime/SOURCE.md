@@ -50,7 +50,7 @@ The ops process adapter, policy library and worker are then updated from
 source commit `378eeb7`. The adapter reports a command's real exit status
 (LuaJIT's default mode returned success from every popen close, so failed ops
 actions showed as done), and a commit with no target manifest, or one listing
-no targets, publishes a grey `UNCONFIGURED` badge instead of `FAILING`.
+no targets, publishes a gray `UNCONFIGURED` badge instead of `FAILING`.
 
 The queue claim library is then updated from source commit `abaa153`: a lane's
 claim takes the superseded commits of the build it selects (same repository
@@ -67,6 +67,13 @@ Run `../test-mechatron-prime-integration` from this directory (or
 root) before committing an integration update. The check pins every vendored
 runtime file's SHA-256 digest and the three stable module-import wrappers.
 It does NOT pin file modes: a clobbered executable bit passes every hash.
+
+The worker, queue and control components, package definition and associated
+provenance and cache-policy scripts are updated from source commit `5cb169f`.
+The direct build-budget admission helper matches the worker's admission helper;
+both use the new root-owned admission directory. The integration test checks
+their equality. The historical receiver MIME-type divergence remains intact.
+This source update is not evidence that any host configuration was activated.
 
 Update the source repository first, obtain a green source commit, then update
 all vendored files and their recorded digests together. Do not patch the vendored

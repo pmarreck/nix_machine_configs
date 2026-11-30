@@ -350,7 +350,7 @@ document.querySelectorAll('form[data-confirm]').forEach((form) => form.addEventL
 		html_escape(model.generated_at),
 		status_badge(model.health.status),
 		-- Halted admission outranks the worker's own state, and is deliberately
-		-- shown in the alarm colour rather than the warning colour: a normally
+		-- shown in the alarm color rather than the warning color: a normally
 		-- idle worker is already "inactive" in amber, so amber here would be
 		-- indistinguishable from healthy idleness.
 		status_badge(model.mechatron.admission.state == "halted" and "stopped" or model.mechatron.worker_state),
