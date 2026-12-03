@@ -514,15 +514,6 @@ in
             Type = "oneshot";
           };
         };
-        # Run RescueTime for all users
-        rescuetime = {
-          description = "RescueTime time tracker";
-          partOf = [ "graphical-session.target" ];
-          wantedBy = [ "graphical-session.target" ];
-          serviceConfig = {
-            ExecStart = "${pkgs.rescuetime}/bin/rescuetime";
-          };
-        };
       };
       timers = {
         clocksound = {
@@ -1430,7 +1421,7 @@ in
       recoll # full-text search tool
       moor # a better "less" (moar was renamed to moor upstream in v2.0.0)
       stable.sequeler # gui for postgresql/mariadb/mysql/sqlite; very nice # downgraded to stable 6/13/2023 due to build failure on unstable
-      jetbrains.datagrip # gui for postgresql/mariadb/mysql/sqlite
+      # jetbrains.datagrip # gui for postgresql/mariadb/mysql/sqlite # disabled due to not being available online dec 3, 2026
       gitkraken # git gui (as opposed to "git gud" I guess)
       starship # cool prompt
       # for retro gaming. this workaround was to fix the cores not installing properly
@@ -1917,7 +1908,6 @@ in
       polybar # status bar
       imagemagick # for converting images
       appimage-run # to run appimages
-      rescuetime # usage tracking; currently configured to run for all users, above
       alsa-utils # for alsa sound utilities
       mpv # media player
       openrazer-daemon # for razer stuff

@@ -1,5 +1,9 @@
 # Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree
 ver=1.2
+close=[
+	.git
+]
+
 show=[
 	system76_thelio_nixos/test-mechatron-prime-integration
 ]
@@ -31,10 +35,8 @@ annotate=[
 	system76_thelio_nixos/mechatron-prime/assets/mechatron-prime = Audited public Mechatron Prime explainer assets vendored for NixOS activation.
 	system76_thelio_nixos/mechatron-prime/nixos = Receiver, fleet target matrix, badge service, and sequential worker modules
 	system76_thelio_nixos/mechatron-prime/nixos/ops.nix = Vendored private operations service, Serve route, and FSearch timer
-	system76_thelio_nixos/mechatron-prime/nixos/repo-refs.nix = Explicit repository-to-default-branch policy for the vendored Mechatron receiver and worker.
 	system76_thelio_nixos/mechatron-prime/ops = SHA-pinned LuaJIT operations-console runtime source
 	system76_thelio_nixos/mechatron-prime/scripts = Pure policy plus webhook receiver and queued Nix-build worker implementations
-	system76_thelio_nixos/mechatron-prime/scripts/seed-badges.bash = Vendored Mechatron startup repair for malformed or missing public Shields badge documents.
 	system76_thelio_nixos/test-luajit-system-path = Builds the Thelio system package profile and verifies LuaJIT module plus LuaRocks CLI availability.
 	system76_thelio_nixos/test-mechatron-prime-integration = Checks vendored source hashes and stable module wrapper imports
 	system76_thelio_nixos/tmp-cleanup.nix = Hourly service and timer for ephemeral-file deletion

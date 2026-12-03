@@ -600,7 +600,7 @@ in
       hyperscan # High-performance multiple regex matching library
       inkscape-with-extensions # Vector graphics editor with extensions
       jazz2 # open source reimplementation of classic Jazz Jackrabbit 2 game
-      jetbrains.datagrip # gui for postgresql/mariadb/mysql/sqlite
+      # jetbrains.datagrip # gui for postgresql/mariadb/mysql/sqlite # disabled due to not being available online dec 3, 2026
       jq # json query
       stable.krita # stable package has a binary-cache substitute for this large Qt application
       less # GNU terminal based program for paging text files or output
@@ -781,7 +781,7 @@ in
       remotePlay.openFirewall = true; # Open ports in the firewall for Steam Remote Play
       dedicatedServer.openFirewall = true; # Open ports in the firewall for Source Dedicated Server
       extraCompatPackages = with pkgs; [
-        proton-ge-bin # Compatibility tool for Steam Play based on Wine and additional components. (This is intended for use in the `programs.steam.extraCompatPackages` option only.) 
+        proton-ge-bin # Compatibility tool for Steam Play based on Wine and additional components. (This is intended for use in the `programs.steam.extraCompatPackages` option only.)
       ];
     };
     ssh = {
@@ -1091,8 +1091,8 @@ in
       # WINDOW_MANAGER = "wmaker"; # windowmaker
       LUA_PATH = luaPath;
       LUA_CPATH = luaCPath;
-      GMP_PATH = if pkgs.stdenv.isDarwin 
-           then "${pkgs.gmp}/lib/libgmp.dylib" 
+      GMP_PATH = if pkgs.stdenv.isDarwin
+           then "${pkgs.gmp}/lib/libgmp.dylib"
            else "${pkgs.gmp}/lib/libgmp.so";
     };
 
