@@ -35,7 +35,7 @@ in
   boot.supportedFilesystems = [ "nfs" ];
 
   nix.settings = {
-    experimental-features = [ "nix-command" "flakes" ];
+    experimental-features = [ "nix-command" "flakes" "ca-derivations" ];
 
     # This account is the dedicated remote-builder identity for this guest.
     # Trusted Nix users are effectively root-capable through the daemon.

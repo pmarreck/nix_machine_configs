@@ -2076,7 +2076,7 @@ in
       # use hardlinks to save space?
       auto-optimise-store = true;
       # flakes
-      experimental-features = [ "nix-command" "flakes" ];
+      experimental-features = [ "nix-command" "flakes" "ca-derivations" ];
       warn-dirty = false;
       substituters = lib.mkBefore [ "https://ai.cachix.org" ];
       trusted-users = [ "@root" "@wheel" ];

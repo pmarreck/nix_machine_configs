@@ -135,7 +135,7 @@ in
     trusted-users = [ "root" "pmarreck" ];
     # Declared here so root (sudo nix ..., ixnay reify) has flakes too; previously only
     # ~/.config/nix/nix.conf enabled them, which sudo does not read.
-    experimental-features = [ "nix-command" "flakes" ];
+    experimental-features = [ "nix-command" "flakes" "ca-derivations" ];
   };
 
   # Avoid building fragile package HTML docs as part of the system profile.
