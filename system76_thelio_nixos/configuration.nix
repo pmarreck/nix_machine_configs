@@ -600,6 +600,15 @@ in
         TasksMax = 65536;
       };
 
+      # Keep background store GC strictly below nix-daemon (Nice=10, CPUWeight=25,
+      # IOWeight=25) so multi-hour GC sweeps cannot starve active builds or evals.
+      nix-gc.serviceConfig = {
+        Nice = 19;
+        CPUWeight = 10;
+        IOWeight = 10;
+        IOSchedulingClass = "idle";
+      };
+
       # ORCHESTRATION AND FLAKE EVALUATION ONLY — explicitly NOT a builder
       # cap; see the note above. `nix build` evaluates the flake in this client
       # cgroup before nix-daemon owns the builders. The former 512M/1G limits
