@@ -1,0 +1,295 @@
+#!/usr/bin/env luajit
+-- Read-only summary and review-reminder helper over build-budget runs.ndjson.
+-- Summarizes observe-only Nix json-log-path telemetry since enablement so
+-- scheduled reviews (7-day / N-run trigger) have concrete numbers to decide
+-- whether active queue exclusion (Option B) is ever justified.
+
+local M = {}
+
+local function parse_iso_utc(s)
+	if type(s) ~= "string" then return nil end
+	local y, mo, d, h, mi, se = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+	if not y then return nil end
+	y, mo, d, h, mi, se = tonumber(y), tonumber(mo), tonumber(d), tonumber(h), tonumber(mi), tonumber(se)
+	if mo < 1 or mo > 12 or d < 1 or d > 31 or h > 23 or mi > 59 or se > 60 then return nil end
+	-- Howard Hinnant's civil-from-days inverse (pure UTC, independent of local TZ).
+	local yr = y - (mo <= 2 and 1 or 0)
+	local era = math.floor(yr / 400)
+	local yoe = yr - era * 400
+	local doy = math.floor((153 * (mo + (mo > 2 and -3 or 9)) + 2) / 5) + d - 1
+	local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+	local days = era * 146097 + doe - 719468
+	return days * 86400 + h * 3600 + mi * 60 + se
+end
+
+local function extract_string(line, key)
+	return line:match('"' .. key .. '"%s*:%s*"([^"\\]*)"')
+end
+
+local function extract_number(line, key)
+	local v = line:match('"' .. key .. '"%s*:%s*(%-?%d+%.?%d*)')
+	return v and tonumber(v) or nil
+end
+
+local function parse_receipt(line)
+	local trimmed = line:match("^%s*(.-)%s*$")
+	if trimmed == "" or trimmed:sub(1, 1) ~= "{" or trimmed:sub(-1) ~= "}" then
+		return nil
+	end
+	local schema = extract_string(trimmed, "schema")
+	if schema ~= "build-budget/v1" then return nil end
+	return {
+		project = extract_string(trimmed, "project"),
+		datetime = extract_string(trimmed, "datetime"),
+		verdict = extract_string(trimmed, "verdict"),
+		nix_telemetry_status = extract_string(trimmed, "nix_telemetry_status"),
+		nix_wait_user_sec = extract_number(trimmed, "nix_wait_user_sec"),
+		nix_wait_machine_sec = extract_number(trimmed, "nix_wait_machine_sec"),
+		nix_wait_lock_sec = extract_number(trimmed, "nix_wait_lock_sec"),
+		nix_build_local_sec = extract_number(trimmed, "nix_build_local_sec"),
+		nix_build_remote_sec = extract_number(trimmed, "nix_build_remote_sec"),
+	}
+end
+
+local function round3(x)
+	return math.floor((x or 0) * 1000 + 0.5) / 1000
+end
+
+local function stats(values)
+	local n = #values
+	if n == 0 then return { max = 0, p95 = 0 } end
+	table.sort(values)
+	local idx = math.ceil(0.95 * n)
+	if idx < 1 then idx = 1 elseif idx > n then idx = n end
+	return { max = round3(values[n]), p95 = round3(values[idx]) }
+end
+
+function M.summarize_lines(lines, opts)
+	opts = opts or {}
+	local since_epoch = opts.since and parse_iso_utc(opts.since) or nil
+	local project_filter = opts.project
+	local min_runs = opts.min_runs or 25
+	local min_days = opts.min_days or 7
+	local now_epoch = opts.now_epoch or os.time()
+
+	local pre_telemetry = 0
+	local malformed = 0
+	local telemetry_runs = 0
+	local status_ok, status_degraded, status_none = 0, 0, 0
+	local nz_any, nz_user, nz_machine, nz_lock = 0, 0, 0, 0
+	local rt_total, rt_with_wait = 0, 0
+	local first_at, first_epoch = nil, nil
+	local latest_at, latest_epoch = nil, nil
+
+	local wait_user, wait_machine, wait_lock, wait_total = {}, {}, {}, {}
+	local build_local, build_remote = {}, {}
+
+	for _, line in ipairs(lines) do
+		if line:match("%S") then
+			local rec = parse_receipt(line)
+			if not rec then
+				malformed = malformed + 1
+			else
+				local ep = parse_iso_utc(rec.datetime)
+				local matches = true
+				if project_filter and rec.project ~= project_filter then matches = false end
+				if since_epoch and (not ep or ep < since_epoch) then matches = false end
+				if matches then
+					if not rec.nix_telemetry_status then
+						pre_telemetry = pre_telemetry + 1
+					else
+						telemetry_runs = telemetry_runs + 1
+						if ep then
+							if not first_epoch or ep < first_epoch then first_epoch = ep; first_at = rec.datetime end
+							if not latest_epoch or ep > latest_epoch then latest_epoch = ep; latest_at = rec.datetime end
+						end
+						if rec.nix_telemetry_status == "ok" then status_ok = status_ok + 1
+						elseif rec.nix_telemetry_status == "degraded" then status_degraded = status_degraded + 1
+						elseif rec.nix_telemetry_status == "none" then status_none = status_none + 1
+						end
+						local wu = rec.nix_wait_user_sec or 0
+						local wm = rec.nix_wait_machine_sec or 0
+						local wl = rec.nix_wait_lock_sec or 0
+						local wt = wu + wm + wl
+						local bl = rec.nix_build_local_sec or 0
+						local br = rec.nix_build_remote_sec or 0
+						wait_user[#wait_user + 1] = wu
+						wait_machine[#wait_machine + 1] = wm
+						wait_lock[#wait_lock + 1] = wl
+						wait_total[#wait_total + 1] = wt
+						build_local[#build_local + 1] = bl
+						build_remote[#build_remote + 1] = br
+						if wu > 0 then nz_user = nz_user + 1 end
+						if wm > 0 then nz_machine = nz_machine + 1 end
+						if wl > 0 then nz_lock = nz_lock + 1 end
+						if wt > 0 then nz_any = nz_any + 1 end
+						if rec.verdict == "runtime-limit" then
+							rt_total = rt_total + 1
+							if wt > 0 then rt_with_wait = rt_with_wait + 1 end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local span_days = 0
+	if first_epoch and now_epoch >= first_epoch then
+		span_days = math.floor(((now_epoch - first_epoch) / 86400) * 100 + 0.5) / 100
+	end
+	local runs_reached = telemetry_runs >= min_runs
+	local days_reached = telemetry_runs > 0 and span_days >= min_days
+	local review_due = telemetry_runs > 0 and (runs_reached or days_reached)
+	local review_note
+	if telemetry_runs == 0 then
+		review_note = string.format("COLLECTING: 0/%d telemetry runs, 0.00/%d days", min_runs, min_days)
+	elseif review_due then
+		review_note = string.format(
+			"REVIEW DUE: %d telemetry runs over %.2f days (threshold: %d runs or %d days)",
+			telemetry_runs, span_days, min_runs, min_days
+		)
+	else
+		review_note = string.format(
+			"COLLECTING: %d/%d telemetry runs, %.2f/%d days",
+			telemetry_runs, min_runs, span_days, min_days
+		)
+	end
+
+	return {
+		telemetry_runs = telemetry_runs,
+		pre_telemetry_runs = pre_telemetry,
+		malformed_lines = malformed,
+		first_telemetry_at = first_at,
+		latest_telemetry_at = latest_at,
+		span_days = span_days,
+		status_counts = { ok = status_ok, degraded = status_degraded, none = status_none },
+		runs_with_nonzero_wait = { any = nz_any, user = nz_user, machine = nz_machine, lock = nz_lock },
+		runtime_limit_runs = { total = rt_total, with_nonzero_wait = rt_with_wait },
+		wait_sec = {
+			user = stats(wait_user),
+			machine = stats(wait_machine),
+			lock = stats(wait_lock),
+			total = stats(wait_total),
+		},
+		build_sec = {
+			["local"] = stats(build_local),
+			remote = stats(build_remote),
+		},
+		review_trigger = {
+			min_runs = min_runs,
+			min_days = min_days,
+			runs_reached = runs_reached,
+			days_reached = days_reached,
+			review_due = review_due,
+			note = review_note,
+		},
+	}
+end
+
+local function json_str_or_null(v)
+	if not v then return "null" end
+	return '"' .. v:gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
+end
+
+local function fmt_num(x)
+	local s = string.format("%.3f", x or 0):gsub("0+$", ""):gsub("%.$", "")
+	if s == "" or s == "-0" then return "0" end
+	return s
+end
+
+function M.format_json(s)
+	return string.format(
+		'{"schema":"build-budget-telemetry-summary/v1","telemetry_runs":%d,"pre_telemetry_runs":%d,"malformed_lines":%d,' ..
+		'"first_telemetry_at":%s,"latest_telemetry_at":%s,"span_days":%.2f,' ..
+		'"status_counts":{"ok":%d,"degraded":%d,"none":%d},' ..
+		'"runs_with_nonzero_wait":{"any":%d,"user":%d,"machine":%d,"lock":%d},' ..
+		'"runtime_limit_runs":{"total":%d,"with_nonzero_wait":%d},' ..
+		'"wait_sec":{"user":{"max":%s,"p95":%s},"machine":{"max":%s,"p95":%s},"lock":{"max":%s,"p95":%s},"total":{"max":%s,"p95":%s}},' ..
+		'"build_sec":{"local":{"max":%s,"p95":%s},"remote":{"max":%s,"p95":%s}},' ..
+		'"review_trigger":{"min_runs":%d,"min_days":%d,"runs_reached":%s,"days_reached":%s,"review_due":%s,"note":%s}}\n',
+		s.telemetry_runs, s.pre_telemetry_runs, s.malformed_lines,
+		json_str_or_null(s.first_telemetry_at), json_str_or_null(s.latest_telemetry_at), s.span_days,
+		s.status_counts.ok, s.status_counts.degraded, s.status_counts.none,
+		s.runs_with_nonzero_wait.any, s.runs_with_nonzero_wait.user, s.runs_with_nonzero_wait.machine, s.runs_with_nonzero_wait.lock,
+		s.runtime_limit_runs.total, s.runtime_limit_runs.with_nonzero_wait,
+		fmt_num(s.wait_sec.user.max), fmt_num(s.wait_sec.user.p95),
+		fmt_num(s.wait_sec.machine.max), fmt_num(s.wait_sec.machine.p95),
+		fmt_num(s.wait_sec.lock.max), fmt_num(s.wait_sec.lock.p95),
+		fmt_num(s.wait_sec.total.max), fmt_num(s.wait_sec.total.p95),
+		fmt_num(s.build_sec["local"].max), fmt_num(s.build_sec["local"].p95),
+		fmt_num(s.build_sec.remote.max), fmt_num(s.build_sec.remote.p95),
+		s.review_trigger.min_runs, s.review_trigger.min_days,
+		tostring(s.review_trigger.runs_reached), tostring(s.review_trigger.days_reached),
+		tostring(s.review_trigger.review_due), json_str_or_null(s.review_trigger.note)
+	)
+end
+
+function M.format_text(s)
+	local lines = {
+		"build-budget Nix telemetry summary",
+		string.format("  status: %s", s.review_trigger.note),
+		string.format("  runs: %d telemetry (%d ok, %d degraded, %d none); %d pre-telemetry; %d malformed",
+			s.telemetry_runs, s.status_counts.ok, s.status_counts.degraded, s.status_counts.none,
+			s.pre_telemetry_runs, s.malformed_lines),
+		string.format("  window: %s .. %s (%.2f days)",
+			s.first_telemetry_at or "-", s.latest_telemetry_at or "-", s.span_days),
+		string.format("  nonzero wait runs: %d any (%d user, %d machine, %d lock); runtime-limit: %d (%d with nonzero wait)",
+			s.runs_with_nonzero_wait.any, s.runs_with_nonzero_wait.user,
+			s.runs_with_nonzero_wait.machine, s.runs_with_nonzero_wait.lock,
+			s.runtime_limit_runs.total, s.runtime_limit_runs.with_nonzero_wait),
+		string.format("  wait seconds (max / p95): total %.3fs / %.3fs | user %.3fs / %.3fs | machine %.3fs / %.3fs | lock %.3fs / %.3fs",
+			s.wait_sec.total.max, s.wait_sec.total.p95,
+			s.wait_sec.user.max, s.wait_sec.user.p95,
+			s.wait_sec.machine.max, s.wait_sec.machine.p95,
+			s.wait_sec.lock.max, s.wait_sec.lock.p95),
+		string.format("  build seconds (max / p95): local %.3fs / %.3fs | remote %.3fs / %.3fs",
+			s.build_sec["local"].max, s.build_sec["local"].p95,
+			s.build_sec.remote.max, s.build_sec.remote.p95),
+	}
+	return table.concat(lines, "\n") .. "\n"
+end
+
+local is_main = (type(arg) == "table" and arg[0] ~= nil and debug.getinfo(3, "S") == nil)
+if is_main then
+	local state = os.getenv("XDG_STATE_HOME")
+	if not state or state == "" then state = (os.getenv("HOME") or "") .. "/.local/state" end
+	local file_path = state .. "/build-budget/runs.ndjson"
+	local opts = { min_runs = 25, min_days = 7 }
+	local as_json = false
+	local i = 1
+	while i <= #arg do
+		local a = arg[i]
+		if a == "-h" or a == "--help" then
+			io.write("Usage: build-budget-telemetry-summary [--file PATH] [--since ISO-UTC] [--project NAME] [--min-runs N] [--min-days D] [--now-epoch N] [--json]\n")
+			os.exit(0)
+		elseif a == "--file" and arg[i + 1] then file_path = arg[i + 1]; i = i + 2
+		elseif a == "--since" and arg[i + 1] then opts.since = arg[i + 1]; i = i + 2
+		elseif a == "--project" and arg[i + 1] then opts.project = arg[i + 1]; i = i + 2
+		elseif a == "--min-runs" and arg[i + 1] then opts.min_runs = tonumber(arg[i + 1]); i = i + 2
+		elseif a == "--min-days" and arg[i + 1] then opts.min_days = tonumber(arg[i + 1]); i = i + 2
+		elseif a == "--now-epoch" and arg[i + 1] then opts.now_epoch = tonumber(arg[i + 1]); i = i + 2
+		elseif a == "--json" then as_json = true; i = i + 1
+		else
+			io.stderr:write("build-budget-telemetry-summary: unknown argument: " .. tostring(a) .. "\n")
+			os.exit(2)
+		end
+	end
+	if not opts.min_runs or opts.min_runs < 1 or not opts.min_days or opts.min_days < 0 then
+		io.stderr:write("build-budget-telemetry-summary: invalid threshold\n")
+		os.exit(2)
+	end
+	if opts.since and not parse_iso_utc(opts.since) then
+		io.stderr:write("build-budget-telemetry-summary: --since must be UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ)\n")
+		os.exit(2)
+	end
+	local lines = {}
+	local f = io.open(file_path, "rb")
+	if f then
+		for line in f:lines() do lines[#lines + 1] = line end
+		f:close()
+	end
+	local summary = M.summarize_lines(lines, opts)
+	io.write(as_json and M.format_json(summary) or M.format_text(summary))
+end
+
+return M

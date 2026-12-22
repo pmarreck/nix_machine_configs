@@ -67,6 +67,22 @@ abort, and only the existing 24-hour inactive-file policy is applied. This is
 conservative inspection, not atomic exclusion against a process opening an old
 file after the snapshot.
 
+### Observe-only Nix telemetry
+
+Each `build-budget` run opens a private `0600` Unix stream socket and appends
+`json-log-path = <socket>` to `NIX_CONFIG` for the wrapped scope, without
+altering `RuntimeMaxSec`, approved runtime limits, or command arguments. On
+completion, the `runs.ndjson` receipt includes six observe-only fields:
+`nix_wait_user_sec`, `nix_wait_machine_sec`, `nix_wait_lock_sec`,
+`nix_build_local_sec`, `nix_build_remote_sec`, and `nix_telemetry_status`
+(`ok` when a Nix client connected cleanly, `none` for non-Nix commands, or
+`degraded` on collector/parse faults).
+
+`build-budget-telemetry-summary` reads `runs.ndjson` without modifying it and
+prints run counts, status breakdown, non-zero wait counts, max/p95 wait and
+build seconds, and a configurable 7-day / 25-run review-due trigger (`--json`
+supported for automated reports).
+
 ## Declarative ownership and temporary live bridge
 
 The host module installs the tools for the configured mail-service owner,
