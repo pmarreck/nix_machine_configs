@@ -128,6 +128,7 @@ in
       ./dune-world.nix   # user units: world at boot, heal, backup, update check — 2026-09-26
       ./fleet-status.nix # nightly Git fetch and fleet report — 2026-09-29
       ./tmp-cleanup.nix # hourly deletion of inactive ephemeral temporary files
+      ./nix-eval-cache-prune.nix # daily size-capped LRU eviction for ~/.cache/nix/eval-cache-v6
       ./llmsend-inbox-reminders.nix # private, explicit-recipient hourly reminders
       ./mechatron-prime-checkup.nix # three-hour host snapshots and bounded native review
       ./build-resources.nix # isolated native jobs, aggregate memory budget and OOM attribution
