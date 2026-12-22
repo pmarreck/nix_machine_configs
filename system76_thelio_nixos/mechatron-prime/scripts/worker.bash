@@ -33,6 +33,10 @@ if ! declare -F cache_revision_approved >/dev/null; then
 	# shellcheck disable=SC1090
 	source "${MECHATRON_CACHE_POLICY_LIB:-$script_dir/cache_policy.bash}" || exit 1
 fi
+if ! declare -F resource_accounting_start >/dev/null; then
+	# shellcheck disable=SC1091
+	source "$script_dir/resource_accounting.bash"
+fi
 
 umask 027
 state_dir="${MECHATRON_STATE_DIR:-/var/lib/mechatron-prime}"
@@ -57,6 +61,11 @@ case "$worker_id" in
 		;;
 	*) printf 'Invalid fixed worker identity\n' >&2; exit 2 ;;
 esac
+resource_enabled=false
+if [[ $worker_id != legacy && ${MECHATRON_RESOURCE_ACCOUNTING_LANE-} == "$worker_id" ]] && declare -F resource_accounting_start >/dev/null; then
+	resource_enabled=true
+	resource_accounting_identify
+fi
 repository_lease=9
 worker_lease=8
 build_timeout="${MECHATRON_BUILD_TIMEOUT_SECONDS:-1800}"
@@ -130,6 +139,7 @@ if [ "${1:-}" = --recover-legacy-only ]; then
 	[ "$worker_id" = legacy ] || exit 2
 	# Coordinator preparation never clears live lane telemetry or claims.
 	recover_orphaned_claim "$state_dir" "$queue_file" "$queue_lock" "$results_database" || exit 1
+	reconcile_ndjson_holes "$results_database" "$results_file" || { printf 'Result ledger reconcile failed\n' >&2; exit 1; }
 	rm -f -- "$state_dir/current.json" "$state_dir/active-queue.ndjson"
 	exit 0
 fi
@@ -152,6 +162,7 @@ if [ "$admission_state" = halted ]; then
 fi
 [ -d "$badge_dir" ] || { printf 'Badge directory is missing\n' >&2; exit 1; }
 migrate_legacy_results "$results_database" "$results_file" "$badge_dir" || { printf 'Legacy result migration failed\n' >&2; exit 1; }
+reconcile_ndjson_holes "$results_database" "$results_file" || { printf 'Result ledger reconcile failed\n' >&2; exit 1; }
 
 publish_current() {
 	local state="$1"
@@ -365,6 +376,7 @@ while IFS= read -r item; do
 	target_list=""
 	paths_file=""
 	unconfigured=false
+	resource_active=false
 
 	if jq -e 'type == "object" and (.repo|type == "string") and (.ref|type == "string") and (.sha|type == "string") and (.delivery|type == "string")' <<< "$item" >/dev/null 2>&1; then
 		repo="$(jq -r .repo <<< "$item")"
@@ -401,6 +413,10 @@ while IFS= read -r item; do
 				runtime_limit=0
 			fi
 			job_deadline=$((job_started_seconds+runtime_limit))
+			if [[ $resource_enabled == true && $runtime_policy_error == false ]]; then
+				resource_active=true
+				resource_accounting_start "$lane_cgroup" "${MECHATRON_PMU_HELPER-}" "$repository_lease" "$worker_lease" "$cache_lease" || true
+			fi
 			log_file="$state_dir/logs/$repo_name-$run_id.log"
 			target_list="$state_dir/work/$repo_name-$run_id.targets"
 			paths_file="$state_dir/work/$repo_name-$run_id.paths"
@@ -697,6 +713,10 @@ while IFS= read -r item; do
 	if [ -n "$log_file" ] && [ "$runtime_policy_error" = false ] && ! job_budget_remaining "$job_deadline" "$(job_budget_now)" >/dev/null; then
 		status="stopped"; failure_stage="execution-timeout"; failure_detail="whole-job runtime budget exhausted; request an approved exception before retrying"
 	fi
+	if [[ $resource_active == true ]]; then
+		resource_finished=$(job_budget_now) || resource_finished=''
+		resource_accounting_stop "$lane_cgroup" || true
+	fi
 	if [ -n "$repo_name" ]; then
 		if [ "$failure_stage" = "superseded" ]; then
 			# Commit-addressable only. A commit displaced from the queue never
@@ -760,6 +780,14 @@ while IFS= read -r item; do
 		"$failure_detail" "$log_file" "$target_results_file" || exit 1
 	(flock 7 && printf '%s\n' "$result_json" >> "$results_file") 7> "$state_dir/.results.lock" || exit 1
 	chmod 0640 "$results_file" || exit 1
+	if [[ $resource_active == true ]]; then
+		resource_queued=$(jq -r '.ts // empty | strings' <<< "$item") || resource_queued=''
+		if resource_row=$(resource_accounting_record "$worker_id" "$run_id" "$repo" "$sha" "$started_at" "$resource_queued" \
+			"$job_started_seconds" "$resource_finished" "$resource_cpu_start" "$resource_cpu_end" "$resource_pmu_status" \
+			"$resource_os" "$resource_arch" "$resource_family" "$resource_model"); then
+			resource_accounting_append "$claim_dir" "$resource_row" || printf 'Mechatron Prime: resource receipt not written\n' >&2
+		fi
+	fi
 	recovery_line=$((item_number + 1))
 	# claim.json is the write target; $batch is only recorded as a path.
 	# shellcheck disable=SC2094

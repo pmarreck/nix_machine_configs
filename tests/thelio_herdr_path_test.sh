@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-# Effective Herdr service contract. Agent discovery happens inside the
-# supervised user service, so its evaluated PATH must include Peter's stable
-# launcher directories without evaluating interactive shell startup.
+# Retired legacy Herdr TUI user-service contract. The legacy `herdr server`
+# unit and its OOM override must be absent while user linger and the herdr-core
+# login-shell startup remain intact.
 
 set -u
 
@@ -18,31 +18,26 @@ fail() { total=$((total + 1)); failures=$((failures + 1)); printf 'not ok - %s\n
 out=""
 err=""
 rc=0
-capture nix eval --raw \
-	"path:$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.user.services.herdr.environment.PATH"
+capture nix eval --json \
+	"path:$ROOT_DIR#nixosConfigurations.thelio-nixos.config" \
+	--apply 'c: { hasHerdr = c.systemd.user.services ? herdr; linger = c.users.users.pmarreck.linger; }'
 
 if [ "$rc" -eq 0 ]; then
-	pass 'effective Herdr PATH evaluates'
+	pass 'effective Thelio Herdr retirement config evaluates'
 else
-	fail "effective Herdr PATH must evaluate (exit $rc)"
+	fail "effective Thelio Herdr retirement config must evaluate (exit $rc)"
 fi
 
-case ":$out:" in
-	*:/home/pmarreck/.local/bin:*) pass 'Herdr discovers user-local agent launchers' ;;
-	*) fail 'Herdr PATH must include /home/pmarreck/.local/bin' ;;
-esac
-
-case ":$out:" in
-	*:/home/pmarreck/.grok/bin:*) pass 'Herdr discovers the vendor-managed Grok launcher' ;;
-	*) fail 'Herdr PATH must include /home/pmarreck/.grok/bin' ;;
-esac
-
-capture nix eval --raw \
-	"path:$ROOT_DIR#nixosConfigurations.thelio-nixos.config.systemd.user.services.herdr.serviceConfig.OOMPolicy"
-if [ "$rc" -eq 0 ] && [ "$out" = continue ]; then
-	pass 'Herdr continues when an individual child is OOM-killed'
+if jq -e '.hasHerdr == false' <<<"$out" >/dev/null 2>&1; then
+	pass 'retired legacy systemd.user.services.herdr is absent'
 else
-	fail 'Herdr OOM policy must continue without stopping other sessions'
+	fail "retired systemd.user.services.herdr must be absent (got: $out)"
+fi
+
+if jq -e '.linger == true' <<<"$out" >/dev/null 2>&1; then
+	pass 'user manager linger remains enabled for pmarreck'
+else
+	fail "users.users.pmarreck.linger must remain true (got: $out)"
 fi
 
 printf '%d/%d assertions passed\n' "$((total - failures))" "$total"

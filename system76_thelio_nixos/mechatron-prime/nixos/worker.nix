@@ -24,7 +24,7 @@ let
     ''{"schema":"mechatron-scheduling/v1","expires_at":0,"projects":[]}'';
 in
 rec {
-  environment.systemPackages = [ runtime.mechatronCi runtime.mechatronControl ];
+  environment.systemPackages = [ runtime.mechatronCi runtime.mechatronControl runtime.mechatronRuntime ];
 
   # Both client/evaluator lanes share the former single-worker envelope.
   # Actual Nix builders retain the independently configured daemon envelope.
@@ -37,7 +37,9 @@ rec {
       MemoryMax = "12G";
       MemorySwapMax = "1G";
       IOWeight = 25;
-      TasksMax = 512;
+      # One locked nixpkgs unpack peaked at 1,055 tasks. Allow two
+      # concurrent fetches plus orchestration without raising CPU quota.
+      TasksMax = 4096;
     };
   };
 

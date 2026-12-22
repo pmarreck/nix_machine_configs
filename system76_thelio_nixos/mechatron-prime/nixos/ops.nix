@@ -1,5 +1,5 @@
 # Mechatron Prime — tailnet-only host operations console and local maintenance timers.
-{ lib, pkgs, herdrPackage, ... }:
+{ pkgs, herdrPackage, ... }:
 let
   runtime = import ../nix/packages.nix { inherit pkgs; };
   luaEnv = pkgs.luajit.withPackages (ps: with ps; [ cjson luasocket ]);
@@ -41,37 +41,9 @@ let
   };
 in
 {
-  # Herdr's first-party `server` subcommand is a foreground, headless session
-  # server intended for supervision. Keep it in Peter's user manager so its
-  # terminals, socket, state, and child agents never run as root or inherit the
-  # operations service's read-only /home mount namespace.
+  # Keep the user manager and notification CLI, not the legacy TUI server.
   users.users.pmarreck.linger = true;
   users.users.pmarreck.packages = [ herdrPackage ];
-
-  systemd.user.services.herdr = {
-    description = "Herdr persistent terminal workspace server";
-    wantedBy = [ "default.target" ];
-    unitConfig.ConditionUser = "pmarreck";
-    # A user service does not run Peter's interactive shell startup. Include
-    # the two stable launcher directories instead of sourcing shell startup,
-    # whose project discovery and shell mutations do not belong in a daemon.
-    environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
-      "/home/pmarreck/.local/bin"
-      "/home/pmarreck/.grok/bin"
-      (lib.makeBinPath [
-        pkgs.coreutils
-        pkgs.findutils
-        pkgs.gnugrep
-        pkgs.gnused
-        pkgs.systemd
-      ])
-    ]);
-    serviceConfig = {
-      ExecStart = "${herdrPackage}/bin/herdr server";
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-  };
 
   systemd.services.mechatron-prime-ops = {
     description = "Mechatron Prime tailnet-only operations console";

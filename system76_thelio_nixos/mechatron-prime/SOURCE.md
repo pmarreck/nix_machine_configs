@@ -78,3 +78,13 @@ This source update is not evidence that any host configuration was activated.
 Update the source repository first, obtain a green source commit, then update
 all vendored files and their recorded digests together. Do not patch the vendored
 implementation independently; that would split the source of truth.
+
+The worker, ledger, ops module, package set, and runtime-approval CLI
+(`nix/packages.nix`, `nixos/worker.nix`, `nixos/ops.nix`, `scripts/worker.bash`,
+`scripts/status_store.bash`, `scripts/mechatron-runtime.bash`,
+`scripts/runtime_approvals_edit.bash`, `scripts/resource_accounting.bash`,
+`scripts/resource_pmu.c`) are updated from exact-commit CI-green source commit
+`5424f0a982b9` (ledger commit verification and mirror-hole reconciliation,
+legacy Herdr TUI user-service retirement, 4096 shared CI slice `TasksMax`,
+`mechatron-runtime` CLI, and default-off observe-only CI lane resource
+accounting). The baseline receiver MIME-type divergence remains intact.

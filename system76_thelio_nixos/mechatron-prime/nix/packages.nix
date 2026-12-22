@@ -1,5 +1,22 @@
 { pkgs, llmsendWriteNote ? null }:
 let
+  resourcePmu = pkgs.stdenv.mkDerivation {
+    pname = "mechatron-prime-resource-pmu";
+    version = "1";
+    src = ../scripts/resource_pmu.c;
+    dontUnpack = true;
+    strictDeps = true;
+    buildPhase = ''
+      runHook preBuild
+      "$CC" -std=c11 -Wall -Wextra -Werror -O2 "$src" -o mechatron-prime-resource-pmu
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 mechatron-prime-resource-pmu "$out/bin/mechatron-prime-resource-pmu"
+      runHook postInstall
+    '';
+  };
   provisionBroker = import ./provision-package.nix { inherit pkgs; };
   notificationSource = pkgs.runCommand "mechatron-notification-source" {} ''
     mkdir -p "$out/notifications"
@@ -46,6 +63,14 @@ let
       + "\n"
       + builtins.readFile ../scripts/mechatron-prime-control;
   };
+  mechatronRuntime = pkgs.writeShellApplication {
+    name = "mechatron-runtime";
+    inheritPath = false;
+    runtimeInputs = [ pkgs.coreutils pkgs.diffutils pkgs.jq pkgs.util-linux ];
+    text = builtins.readFile ../scripts/runtime_approvals_edit.bash
+      + "\n"
+      + builtins.readFile ../scripts/mechatron-runtime.bash;
+  };
   worker = pkgs.writeShellApplication {
     name = "mechatron-prime-worker";
     # Signal traps dispatch these helpers by name, which ShellCheck cannot
@@ -81,13 +106,16 @@ let
       + "\n"
       + builtins.readFile ../scripts/cache_policy.bash
       + "\n"
+      + builtins.readFile ../scripts/resource_accounting.bash
+      + "\n"
       + ''export MECHATRON_PROVENANCE_PREPARE=${../scripts/provenance_prepare.bash}
           export MECHATRON_PROVENANCE_COLLECTOR=${../scripts/provenance.bash}
+          export MECHATRON_PMU_HELPER=${resourcePmu}/bin/mechatron-prime-resource-pmu
         ''
       + "\n"
       + builtins.readFile ../scripts/worker.bash;
   };
 in
 {
-  inherit mechatronCi mechatronControl worker notifications provisionBroker;
+  inherit mechatronCi mechatronControl mechatronRuntime worker notifications provisionBroker;
 }

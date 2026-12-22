@@ -16,3 +16,9 @@ approval prompts review only once it outlives that allowance.
 digest. Update the source repository first, obtain a green exact-commit CI
 result, then copy the files and re-record the digests together. Do not patch
 the vendored copy independently.
+
+`watch/collect.lua`, `watch/daily.lua`, `watch/engine.lua`, `watch/model.lua`,
+and `watch/runtime.lua` are updated from exact-commit CI-green source commit
+`5424f0a982b9` (critical-only immediate alerts, 09:00 local previous-day load
+and limit report with cgroup counters, and 21-day running system `nixpkgs` pin
+review reminder).

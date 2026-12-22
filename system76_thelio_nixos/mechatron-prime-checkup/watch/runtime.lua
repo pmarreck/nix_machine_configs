@@ -7,7 +7,8 @@ local M={}
 function M.collect(config)
 	local runtime=os.getenv('XDG_RUNTIME_DIR')
 	if not runtime then runtime='/run/user/'..assert(command({'id','-u'}):match('^%d+')) end
-	return collect.run({now=os.date('!%Y-%m-%dT%H:%M:%SZ'),runtime=runtime,command=command,read=function(path)
+	return collect.run({now=os.date('!%Y-%m-%dT%H:%M:%SZ'),runtime=runtime,command=command,
+		identity=function(path) return require('lfs').attributes(path,'ino') end,read=function(path)
 		local f=io.open(path,'r'); if not f then return nil end
 		local bytes=f:read(1048576); f:close(); return bytes
 	end},config)
@@ -20,7 +21,7 @@ function M.new(config)
 	p.utc_offset=hours and (tonumber(hours)*3600+tonumber(minutes)*60)*(sign=='-' and -1 or 1) or 0
 	p.unlock=fs.lock(config.state..'/.lock',true); assert(p.unlock,'checkup state lock unavailable')
 	local path=config.state..'/latest.json'
-	function p.load() local bytes=fs.read(path,131072); return bytes and assert(json.decode(bytes),'invalid checkup state') end
+	function p.load() local bytes=fs.read(path,262144); return bytes and assert(json.decode(bytes),'invalid checkup state') end
 	function p.save(state) fs.atomic(path,assert(json.encode(state))..'\n',384) end
 	function p.collect() return M.collect(config) end
 	function p.publish(id,snapshot)
@@ -64,14 +65,23 @@ function M.new(config)
 		connection.close()
 		return worked and result or {status='unconfirmed',reason='native-delivery-error'}
 	end
-	function p.notify(id,snapshot)
+	local function mail(subject,body)
 		if type(config.mail)~='table' or #config.mail==0 then return false end
 		local argv={'timeout','20s'}; for _,v in ipairs(config.mail) do argv[#argv+1]=v end
-		argv[#argv+1]='--subject'; argv[#argv+1]='Host checkup: '..snapshot.health.status
-		argv[#argv+1]='--body'; argv[#argv+1]='Host checkup '..id..' needs attention.\n'..assert(json.encode(snapshot.health))..'\nInspect mechatron-checkup --status for the private snapshot. No jobs were stopped.'
+		argv[#argv+1]='--subject'; argv[#argv+1]=subject
+		argv[#argv+1]='--body'; argv[#argv+1]=body
 		argv[#argv+1]='--yes'
 		return pcall(command,argv)
 	end
+	function p.notify(id,snapshot)
+		local lines={'Host checkup '..id..' needs attention.'}
+		for _,issue in ipairs(snapshot.health.issues) do
+			lines[#lines+1]=issue.id..': '..issue.detail
+		end
+		lines[#lines+1]='Inspect mechatron-checkup --status for the private snapshot. No jobs were stopped.'
+		return mail('Host checkup: critical',table.concat(lines,'\n'))
+	end
+	function p.report(day,body) return mail('Host load and limits: '..day,body) end
 	return p
 end
 return M
