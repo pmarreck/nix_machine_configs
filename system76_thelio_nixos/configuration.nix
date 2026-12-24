@@ -180,6 +180,9 @@ in
     (import ./packages)
     # Ephemeral: wezterm PR 7487 key-repeat fix, self-expiring (see file header).
     (import ./wezterm-pr7487-overlay.nix)
+    # Ephemeral: OpenZFS 2.4.5 fix for openzfs/zfs#19185 (spurious EINVAL reads),
+    # keeping kernel 6.18.66 and pinned nixpkgs unchanged; self-expiring.
+    (import ./zfs-2.4.5-overlay.nix)
   ];
 
   # Any temporarily-allowed insecure packages.
