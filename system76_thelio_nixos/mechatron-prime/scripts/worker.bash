@@ -37,6 +37,10 @@ if ! declare -F resource_accounting_start >/dev/null; then
 	# shellcheck disable=SC1091
 	source "$script_dir/resource_accounting.bash"
 fi
+if ! declare -F target_batch_run >/dev/null; then
+	# shellcheck disable=SC1091
+	source "$script_dir/target_batch.bash"
+fi
 
 umask 027
 state_dir="${MECHATRON_STATE_DIR:-/var/lib/mechatron-prime}"
@@ -614,6 +618,19 @@ while IFS= read -r item; do
 					status="success"
 					failure_stage=""
 					failure_detail=""
+					target_batch_min="${MECHATRON_TARGET_BATCH_MIN:-4}"
+					batch_handled=false
+					if target_batch_eligible "$target_list" "$target_batch_min"; then
+						pending=$((batch_total - item_number))
+						batch_rc=0
+						target_batch_run || batch_rc=$?
+						if [ "$batch_rc" -eq 0 ]; then
+							batch_handled=true
+						elif [ "$batch_rc" -ne 2 ]; then
+							exit "$batch_rc"
+						fi
+					fi
+					if [ "$batch_handled" = false ]; then
 					target_number=0
 					while IFS= read -r target; do
 						target_number=$((target_number + 1))
@@ -673,6 +690,7 @@ while IFS= read -r item; do
 							'{ordinal:$ordinal,target:$target,status:"skipped",output_paths:[]}' \
 							>> "$target_results_file" || exit 1
 					done < "$target_list"
+					fi
 				fi
 				cleanup_provenance_work || true
 			fi

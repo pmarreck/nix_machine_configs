@@ -108,6 +108,8 @@ let
       + "\n"
       + builtins.readFile ../scripts/resource_accounting.bash
       + "\n"
+      + builtins.readFile ../scripts/target_batch.bash
+      + "\n"
       + ''export MECHATRON_PROVENANCE_PREPARE=${../scripts/provenance_prepare.bash}
           export MECHATRON_PROVENANCE_COLLECTOR=${../scripts/provenance.bash}
           export MECHATRON_PMU_HELPER=${resourcePmu}/bin/mechatron-prime-resource-pmu

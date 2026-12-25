@@ -88,3 +88,5 @@ The worker, ledger, ops module, package set, and runtime-approval CLI
 legacy Herdr TUI user-service retirement, 4096 shared CI slice `TasksMax`,
 `mechatron-runtime` CLI, and default-off observe-only CI lane resource
 accounting). The baseline receiver MIME-type divergence remains intact.
+
+- `5c51eac2e0e5f05ae68358d5b7699397b978af3a` (2026-12-25): batched single-eval multi-target CI worker (`scripts/target_batch.bash`, `scripts/worker.bash`, `nix/packages.nix`).
