@@ -135,6 +135,7 @@ in
       inputs.unix-mail-redux.nixosModules.default   # tailnet-only human/agent mail — Einstein 2026-08-28
       ./accentd.nix   # macOS-style press-and-hold accent popup (evdev/uinput + GTK4) — Einstein 2026-07-28
       ./rotational-io.nix   # bfq + deeper queues for the USB-docked spinning rpool; Klipsch name fix — Einstein 2026-07-28
+      ./ui-responsiveness.nix   # zramSwap zstd, cgroup v2 compositor protection, ananicy-cpp compiler throttling — 2026-12-25
       # home-manager.nixosModule
       # <nixos-unstable/nixos/modules/services/monitoring/netdata.nix>
     ];
@@ -288,9 +289,12 @@ in
       # way back to the default. Revisit with evidence, one variable at a time.
       "vm.swappiness" = 50; # 90 when swapping to ssd; default is 60
       "vm.vfs_cache_pressure" = 80; # default is 100
-      "vm.dirty_ratio" = 60; # https://sites.google.com/site/sumeetsingh993/home/experiments/dirty-ratio-and-dirty-background-ratio
+      # 2026-12-25: bounded byte dirty writeback caps (64 MiB background / 256 MiB max)
+      # replace percentage ratios (20% / 60% = ~25 GiB / ~75 GiB on 125 GiB RAM) so
+      # write bursts cannot queue multi-gigabyte dirty pages ahead of interactive fsyncs.
+      "vm.dirty_background_bytes" = 67108864; # 64 MiB
+      "vm.dirty_bytes" = 268435456; # 256 MiB
       "vm.max_map_count" = 16777216; # literally based on a recommendation for the game Hogwarts Legacy to crash less
-      "vm.dirty_background_ratio" = 20;
       "kernel.task_delayacct" = 1; # so iotop/iotop-c can work; may add latency
       "kernel.sched_latency_ns" = 4000000;
       "kernel.sched_min_granularity_ns" = 500000;

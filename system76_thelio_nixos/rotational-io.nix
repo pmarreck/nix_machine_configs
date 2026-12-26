@@ -1,52 +1,37 @@
 # I/O scheduling for rotational media, plus one cosmetic audio fix.
 #
-# Added 2026-07-28 (Einstein) after an evening of UI stalls that were blamed, in
-# order, on CI, I/O contention, swap, Mailspring, Firefox and codescan — all of
-# which measurement refuted. This is what actually held up.
+# Added 2026-07-28 (Einstein) after an evening of UI stalls on the USB-docked
+# 7200rpm WD101FZBX mirror (rpool). Fixed 2026-12-25 after Hulk discovered that
+# NixOS's built-in zfs.nix appends a `zfs_member` rule at the bottom of
+# 99-local.rules setting `ATTR{../queue/scheduler}="none"` on partitions
+# (sdd2/3, sde2/3), silently reverting sdd and sde back to `none` + nr_requests=30.
 #
-# ── THE FINDING ─────────────────────────────────────────────────────────────
-# rpool (`/`, `/home`, `/var`) is a 7200rpm WD101FZBX mirror behind a USB dock.
-# The kernel had it as:
+# Installing a dedicated `99-zz-rotational-io.rules` file via services.udev.packages
+# guarantees udev evaluates our BFQ + nr_requests=256 rules strictly AFTER
+# 99-local.rules for both whole disks and partitions with rotational==1, while
+# keeping NVMe / SSD ZFS devices (rotational==0) on `none`.
 #
-#     sdd  sched=[none] mq-deadline kyber   rotational=1   nr_requests=30
-#
-# `none` is the correct default for NVMe, where reordering buys nothing because
-# there is no seek penalty. It is applied here to media that very much has one.
-#
-# Peter's objection is what led to this, and it was the right question:
-# computers ran ZFS on spinning rust for decades without this problem, so why
-# now? The answer is not that the disks got slower. It is that for all those
-# decades the block layer ran CFQ / deadline / BFQ, which **merge and reorder
-# requests to minimise seeks** and enforce read-latency fairness so a write
-# burst cannot starve interactive reads. With `none`, requests reach the platter
-# in submission order: maximum seeking, and no anti-starvation at all. Modern
-# I/O defaults assume flash; this hardware is not flash.
-#
-# Measured during an actual stall, before the fix: sdd at 97% utilisation,
-# ~800 reads/s of ~9.7 KB, queue depth 30, and **flush latency 141-192 ms** —
-# while its mirror twin sde sat at 1%. A 150 ms fsync is a visible UI freeze.
-#
-# BFQ over mq-deadline because this is an interactive desktop: BFQ explicitly
-# prioritises latency-sensitive interactive tasks over background throughput,
-# which is exactly the failure mode here (a Nix build freezing GNOME).
-#
-# NOT a substitute for `~/Code/THELIO_DRIVE_MIGRATION.md`. Moving these off USB
-# onto internal SATA remains the real fix; this makes the interim tolerable.
-#
-# Verify after a rebuild:
-#     cat /sys/block/sdd/queue/scheduler     # -> [bfq]
-#     cat /sys/block/sdd/queue/nr_requests   # -> 256
+# Verify after activation:
+#     lsblk -d -o NAME,ROTA,SCHED,RQ-SIZE /dev/sdd /dev/sde   # -> bfq, 256
 
-{ ... }:
+{ pkgs, ... }:
 
-{
-  # Match on ROTATIONAL, not on device name: sdd/sde are USB and their letters
-  # can change across enumeration. Keyed on the property that actually matters,
-  # so it stays correct if the dock re-enumerates or a disk is added.
-  services.udev.extraRules = ''
-    ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
-    ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/nr_requests}="256"
+let
+  rotationalUdevRules = pkgs.writeTextDir "lib/udev/rules.d/99-zz-rotational-io.rules" ''
+    # Ordered strictly after 99-local.rules (where NixOS zfs.nix sets
+    # ATTR{../queue/scheduler}="none" on zfs_member partitions) so rotational
+    # spinning disks stay on BFQ + nr_requests=256 while NVMe/SSD ZFS devices
+    # (rotational==0) remain on "none".
+    ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq", ATTR{queue/nr_requests}="256"
+    ACTION=="add|change", KERNEL=="sd[a-z]*[0-9]*", ATTR{../queue/rotational}=="1", ATTR{../queue/scheduler}="bfq", ATTR{../queue/nr_requests}="256"
   '';
+in
+{
+  services.udev.packages = [
+    (rotationalUdevRules.overrideAttrs (_: {
+      name = "rotational-io-udev-rules";
+    }))
+  ];
 
   boot.kernelModules = [ "bfq" ];
 
@@ -67,8 +52,8 @@
       {
         matches = [ { "node.name" = "~alsa_output.usb-Sonicstar_Klipsch_R-1__PM-01.*"; } ];
         actions.update-props = {
-          "node.description" = "Klipsch R-15PM";
-          "node.nick" = "Klipsch R-15PM";
+          "device.description" = "Klipsch R-15PM";
+          "device.nick" = "Klipsch R-15PM";
         };
       }
     ];
