@@ -2,6 +2,34 @@
 # Keeps GNOME Shell and interactive terminals responsive under heavy local
 # builds without migrating datasets or caches.
 { pkgs, ... }:
+let
+  # Wrap ananicy-rules-cachyos to remove rules that harm a NixOS workstation /
+  # build host or collide with our explicit extraRules (ananicy-cpp walks
+  # /etc/ananicy.d in readdir order, so duplicate process names are
+  # non-deterministic):
+  # - ssh.rules: demotes sshd/sshd-session to BG_CPUIO (sched=idle, ioclass=idle)
+  # - nix.rules: demotes nix-daemon/nix-store to BG_CPUIO (breaks nix-gc < nix-daemon)
+  # - node.rules: demotes node (AI agent harnesses / MCP servers) to BG_CPUIO
+  # - networkmanager.rules: demotes NetworkManager to BG_CPUIO
+  # - dbus.rules: demotes dbus-broker to Service (nice=10, ionice=6)
+  # - colliding lines for gnome-shell, Xwayland, ghostty owned by extraRules
+  thelioAnanicyRules = pkgs.runCommand "ananicy-rules-cachyos-thelio" { preferLocalBuild = true; } ''
+    mkdir -p "$out/etc/ananicy.d"
+    cp -r ${pkgs.ananicy-rules-cachyos}/etc/ananicy.d/* "$out/etc/ananicy.d/"
+    chmod -R u+w "$out/etc/ananicy.d"
+    rm -f \
+      "$out/etc/ananicy.d/00-default/Networking/ssh.rules" \
+      "$out/etc/ananicy.d/00-default/Development & Programming/nix.rules" \
+      "$out/etc/ananicy.d/00-default/Development & Programming/node.rules" \
+      "$out/etc/ananicy.d/00-default/Services/networkmanager.rules" \
+      "$out/etc/ananicy.d/00-default/Services/dbus.rules" \
+      "$out/etc/ananicy.d/00-default/DEs-and-WMs/xwayland.rules"
+    sed -i -E '/"name"[[:space:]]*:[[:space:]]*"gnome-shell"/d' \
+      "$out/etc/ananicy.d/00-default/DEs-and-WMs/gdm.rules"
+    sed -i -E '/"name"[[:space:]]*:[[:space:]]*"ghostty"/d' \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/terminal.rules"
+  '';
+in
 {
   # 1. Compressed in-RAM swap ahead of raw NVMe swap (/dev/nvme1n1p3, prio -2)
   # so burst paging stays in RAM instead of contending with nixpool NVMe I/O.
@@ -59,7 +87,7 @@
   services.ananicy = {
     enable = true;
     package = pkgs.ananicy-cpp;
-    rulesProvider = pkgs.ananicy-rules-cachyos;
+    rulesProvider = thelioAnanicyRules;
     settings = {
       # Keep systemd cgroups untouched so build-budget (agentbuilds.slice),
       # mechatron-prime-ci.slice, and session.slice limits stay intact.

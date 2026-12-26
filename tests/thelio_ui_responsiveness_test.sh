@@ -49,6 +49,7 @@ capture nix eval --no-eval-cache --json \
 			enable = c.services.ananicy.enable;
 			pkg_name = if c.services.ananicy.enable then (c.services.ananicy.package.pname or c.services.ananicy.package.name or "") else "";
 			rules_provider = if c.services.ananicy.enable then (c.services.ananicy.rulesProvider.pname or c.services.ananicy.rulesProvider.name or "") else "";
+			ananicy_etc = if c.services.ananicy.enable then c.environment.etc."ananicy.d".source.outPath else "";
 			settings = c.services.ananicy.settings;
 			extraRules = c.services.ananicy.extraRules;
 			extraTypes = c.services.ananicy.extraTypes;
@@ -105,11 +106,11 @@ else
 	fail "cgroup v2 protection mismatch (got: $(jq -c '{slices, user_at, user_session, gnome_shell}' <<<"$out" 2>/dev/null))"
 fi
 
-# 4. services.ananicy with ananicy-cpp, cachyos rules, apply_cgroup=false, custom rules
+# 4. services.ananicy with ananicy-cpp, filtered cachyos rules, apply_cgroup=false, custom rules
 if jq -e '
 	.ananicy.enable == true
 	and .ananicy.pkg_name == "ananicy-cpp"
-	and .ananicy.rules_provider == "ananicy-rules-cachyos"
+	and (.ananicy.rules_provider | contains("ananicy-rules-cachyos"))
 	and .ananicy.settings.apply_cgroup == false
 	and .ananicy.settings.cgroup_load == false
 	and ([.ananicy.extraRules[].name] | (
@@ -133,6 +134,30 @@ if jq -e '
 	pass "ananicy-cpp enabled with cachyos rules, cgroup mutation disabled, and custom compiler/compositor rules"
 else
 	fail "ananicy config mismatch (got: $(jq -c .ananicy <<<"$out" 2>/dev/null))"
+fi
+
+# 4b. Filtered ananicy ruleset must not demote host-critical daemons or shadow extraRules
+eval_out="$out"
+capture nix build --no-eval-cache --no-link --print-out-paths \
+	"path:$ROOT_DIR#nixosConfigurations.thelio-nixos.config.environment.etc.\"ananicy.d\".source"
+ananicy_dir="${out%%$'\n'*}"
+out="$eval_out"
+if [ "$rc" -eq 0 ] && [ -d "$ananicy_dir" ]; then
+	bad_daemons="$(rg -n '"name"[[:space:]]*:[[:space:]]*"(sshd|sshd-session|nix-daemon|nix-store|node|NetworkManager|dbus-broker)"' "$ananicy_dir" || true)"
+	if [ -z "$bad_daemons" ]; then
+		pass "ananicy ruleset does not demote sshd, nix-daemon, node, NetworkManager, or dbus-broker"
+	else
+		fail "ananicy ruleset still demotes host-critical daemons: $bad_daemons"
+	fi
+
+	dup_rules="$(rg -n '"name"[[:space:]]*:[[:space:]]*"(gnome-shell|Xwayland|ghostty|nix|rattle|bazel|rustc|cargo|zig|lld|ld\.lld|cc1|cc1plus|clang|\.gnome-shell-wr|\.mutter-x11-fra|herdr-app|herdr-core|\.ghostty-wrappe)"' "$ananicy_dir/00-default" || true)"
+	if [ -z "$dup_rules" ]; then
+		pass "ananicy 00-default has zero duplicate rules shadowing our custom extraRules"
+	else
+		fail "ananicy 00-default shadows custom extraRules: $dup_rules"
+	fi
+else
+	fail "could not build environment.etc.ananicy.d.source (rc=$rc err=$err)"
 fi
 
 # 5. Byte dirty writeback caps replace ratio keys
