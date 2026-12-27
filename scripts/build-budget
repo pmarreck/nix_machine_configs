@@ -20,7 +20,8 @@ build_budget_args() {
 		"--unit=build-$project-$identity.scope" "--working-directory=$cwd"
 		--property=MemoryHigh=16G --property=MemoryMax=16G
 		--property=MemorySwapMax=0 --property=OOMPolicy=stop
-		"--property=RuntimeMaxSec=${BUILD_BUDGET_RUNTIME_SECONDS:-1800}" --property=TimeoutStopSec=5s -- "$@")
+		"--property=RuntimeMaxSec=${BUILD_BUDGET_RUNTIME_SECONDS:-1800}" --property=TimeoutStopSec=5s
+		--expand-environment=no -- "$@")
 }
 
 # Linux process birth ticks distinguish a live owner from a reused PID.
@@ -107,11 +108,58 @@ build_budget_wait() { sleep 1; }
 # ownership mismatch without privileged fixture chown operations.
 build_budget_scratch_owned() { [[ -d "$1" && ! -L "$1" && -O "$1" ]]; }
 
+# Index only the scratch still present for this base. The ledger is append-only;
+# a replacement, truncation or change of base triggers a cold scan. Serialize
+# the cursor and pending receipts together so failed scans can be retried.
+build_budget_candidates() (
+	set -o pipefail
+	local receipt="$1" base="$2" index="$3" identity size previous offset=0 next scratch unit project completed row
+	umask 077
+	exec 8< "$receipt" || return 1
+	flock -s 8 || return 1
+	read -r identity size < <(stat -Lc '%d:%i %s' /proc/self/fd/8) || return 1
+	[[ "$size" -gt 0 ]] || return 1
+	# Never checkpoint a partial final line. Read only the measured prefix
+	# after releasing the writer lock.
+	[[ "$(tail -c 1 /proc/self/fd/8 | wc -l)" -eq 1 ]] || return 1
+	flock -u 8 || return 1
+	if [[ -f "$index" && ! -L "$index" && -O "$index" ]] &&
+		IFS=' ' read -r previous offset < "$index" &&
+		[[ "$previous" == "$identity" && "$offset" =~ ^[0-9]+$ && "$offset" -le "$size" ]]; then
+		:
+	else
+		offset=0
+	fi
+	next=$(command mktemp "$index.XXXXXXXX") || return 1
+	trap 'command unlink "$next"' EXIT
+	printf '%s %s\n' "$identity" "$size" > "$next" || return 1
+	{
+		if (( offset )); then tail -n +2 "$index" || exit 1; fi
+		dd if=/proc/self/fd/8 skip="${offset}B" count="$((size-offset))B" bs=64K status=none
+	} | jq -Rr --arg base "$base" '
+		fromjson? | objects |
+		select(.schema == "build-budget/v1" and
+			(.scratch | type == "string" and startswith($base + "/build-")) and
+			(.unit | type == "string" and length > 0) and
+			(.datetime | type == "string" and length > 0) and
+			(.project | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"))) |
+		select((.scratch | ltrimstr($base + "/") | contains("/") | not) and
+			([.scratch,.unit,.project,.datetime] | all(test("[[:cntrl:]]") | not))) |
+		([.scratch,.unit,.project,.datetime] | join("\t")) + "\t" + (tojson)' |
+	while IFS=$'\t' read -r scratch unit project completed row; do
+		[[ -e "$scratch" || -L "$scratch" ]] || continue
+		printf '%s\n' "$row" >> "$next" || exit 1
+		printf '%s\t%s\t%s\t%s\n' "$scratch" "$unit" "$project" "$completed" || exit 1
+	done || return 1
+	mv -fT -- "$next" "$index" || return 1
+	trap - EXIT
+)
+
 # Prune only scratch paths named by this user's own completion receipts. A
 # malformed receipt, uncertain unit state, symlink, non-direct child, or
 # uninspectable timestamp is retained. Deletion is limited to old build scratch.
 build_budget_prune_scratch() {
-	local runtime="$1" state="$2" base="$3" rm_bin="$4" receipt scratch unit project completed line now completed_epoch mtime resolved status gate
+	local runtime="$1" state="$2" base="$3" rm_bin="$4" receipt scratch unit project completed rows key now completed_epoch mtime resolved status gate
 	receipt="$state/runs.ndjson"
 	[[ -d "$runtime" && ! -L "$runtime" && -O "$runtime" && -d "$state" && ! -L "$state" && -O "$state" ]] || return 0
 	[[ -f "$receipt" && ! -L "$receipt" && -O "$receipt" ]] || return 0
@@ -120,19 +168,18 @@ build_budget_prune_scratch() {
 	now="${BUILD_BUDGET_NOW_EPOCH:-$(date -u +%s)}"
 	[[ "$now" =~ ^[0-9]+$ ]] || return 0
 	exec {gate}> "$runtime/.scratch-prune.lock" || return 1
-	flock "$gate" || { exec {gate}>&-; return 1; }
-	while IFS= read -r line || [[ -n "$line" ]]; do
-		[[ -n "$line" ]] || continue
-		if ! IFS=$'\t' read -r scratch unit project completed < <(jq -er '
-			select(.schema == "build-budget/v1" and
-				(.scratch | type == "string" and length > 0) and
-				(.unit | type == "string" and length > 0) and
-				(.datetime | type == "string" and length > 0) and
-				(.project | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"))) |
-			[.scratch,.unit,.project,.datetime] | @tsv' <<< "$line" 2>/dev/null); then continue; fi
+	if ! flock -n "$gate"; then exec {gate}>&-; return 0; fi
+	key=$(printf '%s' "$base" | sha256sum) || { exec {gate}>&-; return 1; }
+	if ! rows=$(build_budget_candidates "$receipt" "$base" "$runtime/.scratch-v1-${key%% *}"); then
+		printf 'build-budget: incomplete scratch index; deferring cleanup\n' >&2
+		exec {gate}>&-
+		return 0
+	fi
+	while IFS=$'\t' read -r scratch unit project completed; do
 		[[ "$completed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || continue
 		completed_epoch=$(date -u -d "$completed" +%s 2>/dev/null) || continue
-		[[ "$completed_epoch" =~ ^[0-9]+$ ]] && (( now - completed_epoch > 3600 )) || continue
+		[[ "$completed_epoch" =~ ^[0-9]+$ ]] || continue
+		(( now - completed_epoch > 3600 )) || continue
 		[[ "$unit" =~ ^build-${project}-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.scope$ ]] || continue
 		[[ "$scratch" == "$base"/build-"$project".* ]] || continue
 		[[ "${scratch##*/}" =~ ^build-${project}\.[A-Za-z0-9]{8}$ ]] || continue
@@ -140,7 +187,8 @@ build_budget_prune_scratch() {
 		resolved=$(realpath -e -- "$scratch" 2>/dev/null) || continue
 		[[ "$resolved" == "$scratch" ]] || continue
 		mtime=$(stat -c '%Y' -- "$scratch" 2>/dev/null) || continue
-		[[ "$mtime" =~ ^[0-9]+$ ]] && (( now - mtime > 3600 )) || continue
+		[[ "$mtime" =~ ^[0-9]+$ ]] || continue
+		(( now - mtime > 3600 )) || continue
 		systemctl --user is-active --quiet "$unit" >/dev/null 2>&1
 		status=$?
 		# systemd returns 3 for inactive and 4 for an unknown transient unit.
@@ -149,12 +197,12 @@ build_budget_prune_scratch() {
 		"$rm_bin" -r --one-file-system --preserve-root=all -- "$scratch" || {
 			printf 'build-budget: stale scratch cleanup failed: %s\n' "$scratch" >&2
 		}
-	done < "$receipt"
+	done <<< "$rows"
 	exec {gate}>&-
 }
 
 build_budget_acquire_fair_slot() {
-	local output="$1" runtime="$2" ticket="$3" status warned=0 gate drain_gate drain_status
+	local output="$1" runtime="$2" ticket="$3" status warned=0 scanned=0 gate drain_gate drain_status
 	while :; do
 		admission_drain_lock drain_gate shared || return 1
 		drain_status=0
@@ -165,6 +213,10 @@ build_budget_acquire_fair_slot() {
 			if [[ "$warned" -eq 0 ]]; then printf 'build-budget: host drain active; waiting for expiry or release\n' >&2; warned=1; fi
 			build_budget_wait || return $?
 			continue
+		fi
+		if (( ! scanned && $# == 6 )); then
+			build_budget_prune_scratch "$runtime" "$4" "$5" "$6" || { exec {drain_gate}<&-; return 1; }
+			scanned=1
 		fi
 		exec {gate}> "$runtime/.queue.lock" || { exec {drain_gate}<&-; return 1; }
 		if ! flock "$gate"; then exec {gate}>&-; exec {drain_gate}<&-; return 1; fi
@@ -340,14 +392,12 @@ build_budget_main() (
 	BUILD_BUDGET_RUNTIME_SECONDS=$(build_budget_runtime_limit "$project") || { printf 'build-budget: invalid runtime approval registry\n' >&2; exit 1; }
 	build_budget_register_ticket ticket "$runtime" "$project" || exit $?
 	trap '[[ -z "$ticket" || ! -e "$ticket" ]] || command unlink "$ticket"' EXIT
-	build_budget_acquire_fair_slot slot_fd "$runtime" "$ticket" || exit $?
+	base=$(realpath -e -- "${TMPDIR:-/tmp}") || exit 1
+	build_budget_acquire_fair_slot slot_fd "$runtime" "$ticket" "$state" "$base" "$rm_bin" || exit $?
 	command unlink "$ticket" || exit 1
 	ticket=''
 	identity=$(cat /proc/sys/kernel/random/uuid) || exit 1
 	unit="build-$project-$identity.scope"
-	base="${TMPDIR:-/tmp}"
-	base=$(realpath -e -- "$base") || exit 1
-	build_budget_prune_scratch "$runtime" "$state" "$base" "$rm_bin" || exit $?
 	scratch=$(mktemp -d "$base/build-$project.XXXXXXXX") || exit 1
 	local telemetry_pid='' telemetry_sock='' telemetry_out='' telemetry_ready='' telemetry_active=0 nix_config=''
 	telemetry_sock="$runtime/nl-$identity.sock"

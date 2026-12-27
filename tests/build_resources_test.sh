@@ -35,8 +35,9 @@ assert test "${args[8]}" = '--property=MemorySwapMax=0'
 assert test "${args[9]}" = '--property=OOMPolicy=stop'
 assert test "${args[10]}" = '--property=RuntimeMaxSec=1800'
 assert test "${args[11]}" = '--property=TimeoutStopSec=5s'
-assert test "${args[12]}" = '--'
-assert test "${args[15]}" = 'exit 7'
+assert test "${args[12]}" = '--expand-environment=no'
+assert test "${args[13]}" = '--'
+assert test "${args[16]-}" = 'exit 7'
 
 # The scope's unit Result is systemd's own view (success unless systemd stopped
 # it), not the command's outcome: a command that fails or is killed by an outside
@@ -165,6 +166,65 @@ assert test -d "$fixture/prune/outside/build-demo.GHIJKLMN"
 assert test -L "$prune_base/build-demo.OPQRSTUV"
 assert test -d "$prune_base/build-demo.WXYZabcd"
 assert test -d "$prune_base/build-demo.HIJKLMNO"
+# Count parser invocations and rows, not elapsed time. Old successes without
+# scratch should leave the working set, even with a malformed neighbor.
+jq -nc --arg p "$prune_base/build-demo.GONE0000" '
+    range(23000) | {schema:"build-budget/v1",project:"demo",result:"success",
+    scratch:$p,unit:"build-demo-11111111-1111-1111-1111-111111111111.scope",
+    datetime:"2025-10-01T00:00:00Z"}' >> "$prune_state/runs.ndjson"
+jq() {
+	printf 'parser\n' >> "$fixture/parsers"
+	tee "$fixture/input" | command jq "$@"
+}
+prune_again() {
+	: > "$fixture/parsers"
+	BUILD_BUDGET_NOW_EPOCH="$prune_now" build_budget_prune_scratch "$prune_runtime" "$prune_state" "$prune_base" /run/current-system/sw/bin/rm
+	assert test "$(wc -l < "$fixture/parsers")" -eq 1
+}
+prune_again
+assert test "$(wc -l < "$fixture/input")" -ge 23000
+mkdir "$prune_base/build-demo.TEST0001"
+touch -d "@$((prune_now - 3601))" "$prune_base/build-demo.TEST0001"
+printf '{"schema":"build-budget/v1","result":"success","exit_code":7,"scratch":"%s/build-demo.TEST0001","unit":"build-demo-11111111-1111-1111-1111-111111111111.scope","project":"demo","datetime":"2025-10-01T00:00:00Z"}\n' "$prune_base" >> "$prune_state/runs.ndjson"
+prune_again
+assert test "$(wc -l < "$fixture/input")" -lt 12
+assert test ! -e "$prune_base/build-demo.TEST0001"
+assert test -d "$prune_base/build-demo.IJKLMNOP"
+assert test -d "$prune_base/build-demo.YZabcdef"
+assert test -L "$prune_base/build-demo.OPQRSTUV"
+assert test "$(wc -l < "$prune_state/runs.ndjson")" -eq 23010
+unset -f jq
+# A partial append, a failed reader and a competing scanner cannot lose an
+# outstanding candidate. A fresh inode must be read even at the same length.
+mkdir "$prune_base/build-demo.TEST0002"
+touch -d "@$((prune_now - 3601))" "$prune_base/build-demo.TEST0002"
+prune_receipt "$prune_base/build-demo.TEST0002" 'build-demo-11111111-1111-1111-1111-111111111111.scope'
+prune_fixture() {
+	BUILD_BUDGET_NOW_EPOCH="$prune_now" build_budget_prune_scratch "$prune_runtime" "$prune_state" "$prune_base" /run/current-system/sw/bin/rm
+}
+printf '{' >> "$prune_state/runs.ndjson"
+capture prune_fixture
+assert test -d "$prune_base/build-demo.TEST0002"
+assert test "${err#*deferring cleanup}" != "$err"
+printf '}\n' >> "$prune_state/runs.ndjson"
+dd() { command dd "$@"; return 1; }
+capture prune_fixture
+unset -f dd
+assert test -d "$prune_base/build-demo.TEST0002"
+assert test "${err#*deferring cleanup}" != "$err"
+exec {prune_gate}> "$prune_runtime/.scratch-prune.lock"
+flock "$prune_gate"
+prune_fixture
+exec {prune_gate}>&-
+assert test -d "$prune_base/build-demo.TEST0002"
+prune_fixture
+assert test ! -e "$prune_base/build-demo.TEST0002"
+mkdir "$prune_base/build-demo.TEST0003"
+touch -d "@$((prune_now - 3601))" "$prune_base/build-demo.TEST0003"
+sed 's/TEST0002/TEST0003/g' "$prune_state/runs.ndjson" > "$prune_state/replacement"
+mv "$prune_state/replacement" "$prune_state/runs.ndjson"
+prune_fixture
+assert test ! -e "$prune_base/build-demo.TEST0003"
 unset -f build_budget_scratch_owned
 unset -f systemctl
 
@@ -216,7 +276,16 @@ assert test "$(jq -s '.[0].peak_bytes' "$fixture/state/build-budget/runs.ndjson"
 assert test "$(jq -r -s '.[0].verdict' "$fixture/state/build-budget/runs.ndjson")" = failed
 assert test "${err#*build-budget: exit=7 (failed); scratch retained at }" != "$err"
 adapter_status=0
+dd() {
+	if command flock -n "$XDG_RUNTIME_DIR/build-budget/slot-1.lock" true &&
+		command flock -n "$XDG_RUNTIME_DIR/build-budget/slot-2.lock" true; then
+		printf 'free\n' >> "$fixture/scan-before-slot"
+	fi
+	command dd "$@"
+}
 capture build_budget_main --project validate -- true
+unset -f dd
+assert test "$(cat "$fixture/scan-before-slot")" = free
 assert test "$rc" -eq 0
 scratch=$(< "$fixture/scratch-path")
 assert test ! -e "$scratch"

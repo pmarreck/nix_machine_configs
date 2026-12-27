@@ -43,7 +43,16 @@ directory, and the exact task-owned scratch prefix. Failed cleanup reports a
 warning and preserves the command's original status; it does not try another
 deletion command.
 
-Before allocating a new scratch directory, `build-budget` also considers
+Before claiming a slot, after checking the maintenance drain, `build-budget`
+checks for stale scratch once. If another scan is running it skips that pass.
+The completion ledger remains the audit record. A private, disposable index
+per scratch base under the runtime directory keeps a byte offset and receipts
+whose paths still exist, regardless of exit status. A single parser reads
+those receipts and the newly appended bytes. Replacing or shrinking the
+ledger, or losing the index, triggers a fresh scan. A partial final line or
+failed scan defers cleanup without advancing the offset.
+
+`build-budget` considers only
 retained build scratch from its private completion receipts. It removes only a
 direct `$TMPDIR/build-<project>.<8 random characters>` child whose receipt and
 directory modification time are both older than 60 minutes, whose recorded
