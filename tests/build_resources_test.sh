@@ -90,6 +90,24 @@ assert test "$(jq -r '.limit_cgroup' <<< "$out")" = 'null'
 capture build_oom_record 'unrelated message' now '' ''
 assert test "$rc" -ne 0
 
+# End-to-end watch path: must persist oom.ndjson and format notify-send body with zero jq errors.
+oom_fixture=$(mktemp -d) || exit 1
+oom_msg_1="$message"
+oom_msg_2="$global_message"
+journalctl() {
+	printf '{"MESSAGE":%s}\n' "$(jq -Rn --arg m "$oom_msg_1" '$m')"
+	printf '{"MESSAGE":%s}\n' "$(jq -Rn --arg m "$oom_msg_2" '$m')"
+}
+notify-send() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$oom_fixture/notified"; }
+XDG_STATE_HOME="$oom_fixture/state" capture build_oom_watch_main
+unset -f journalctl notify-send
+assert test "$rc" -eq 0
+assert test -z "$err"
+assert test "$(jq -s 'length' "$oom_fixture/state/build-budget/oom.ndjson")" = '2'
+assert test "$(sed -n '1p' "$oom_fixture/notified")" = $'--urgency=critical\tMemory incident: attributed\tjob-limit: validate, process test (PID 42). Peak unknown bytes; cap unknown bytes.'
+assert test "$(sed -n '2p' "$oom_fixture/notified")" = $'--urgency=critical\tMemory incident: attributed\thost-oom: example.service, process worker (PID 99). Peak unknown bytes; cap unknown bytes.'
+rm-safe -r -- "$oom_fixture" >/dev/null
+
 # A FUSE mount refusing metadata must not abort the top-level cleanup inventory.
 source "$root/scripts/tmp-cleanup"
 fixture=$(mktemp -d) || exit 1

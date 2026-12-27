@@ -45,7 +45,7 @@ build_oom_watch_main() (
 			fi
 			printf '%s\n' "$record"
 			notify-send --urgency=critical 'Memory incident: attributed' \
-				"$(jq -r '\(.classification): \(.project // .unit), process \(.command) (PID \(.pid)). Peak \(.peak_bytes // "unknown") bytes; cap \(.limit_bytes // "unknown") bytes.' <<< "$record")" || :
+				"$(jq -r '"\(.classification): \(.project // .unit), process \(.command) (PID \(.pid)). Peak \(.peak_bytes // "unknown") bytes; cap \(.limit_bytes // "unknown") bytes."' <<< "$record")" || :
 		done
 )
 
