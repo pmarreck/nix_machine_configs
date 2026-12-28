@@ -156,6 +156,13 @@ if [ "$rc" -eq 0 ] && [ -d "$ananicy_dir" ]; then
 	else
 		fail "ananicy 00-default shadows custom extraRules: $dup_rules"
 	fi
+
+	shell_rules="$(rg -n '"name"[[:space:]]*:[[:space:]]*"(bash|dash|zsh|fish|ksh|nu|tcsh)"' "$ananicy_dir" || true)"
+	if [ -z "$shell_rules" ]; then
+		pass "ananicy ruleset does not promote shells (which leaks NI=-4 into nix-gc and child builds)"
+	else
+		fail "ananicy ruleset promotes shells to negative nice: $shell_rules"
+	fi
 else
 	fail "could not build environment.etc.ananicy.d.source (rc=$rc err=$err)"
 fi

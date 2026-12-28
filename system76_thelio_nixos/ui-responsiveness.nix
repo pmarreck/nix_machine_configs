@@ -12,6 +12,9 @@ let
   # - node.rules: demotes node (AI agent harnesses / MCP servers) to BG_CPUIO
   # - networkmanager.rules: demotes NetworkManager to BG_CPUIO
   # - dbus.rules: demotes dbus-broker to Service (nice=10, ionice=6)
+  # - shell rules (bash/dash/zsh/fish/ksh/nu/tcsh): promote shells to Doc-View
+  #   (NI=-4), which overrides systemd Nice=19 on shell-wrapped services like
+  #   nix-gc.service and leaks NI=-4 into child build tools (beam.smp, antt, java)
   # - colliding lines for gnome-shell, Xwayland, ghostty owned by extraRules
   thelioAnanicyRules = pkgs.runCommand "ananicy-rules-cachyos-thelio" { preferLocalBuild = true; } ''
     mkdir -p "$out/etc/ananicy.d"
@@ -23,7 +26,14 @@ let
       "$out/etc/ananicy.d/00-default/Development & Programming/node.rules" \
       "$out/etc/ananicy.d/00-default/Services/networkmanager.rules" \
       "$out/etc/ananicy.d/00-default/Services/dbus.rules" \
-      "$out/etc/ananicy.d/00-default/DEs-and-WMs/xwayland.rules"
+      "$out/etc/ananicy.d/00-default/DEs-and-WMs/xwayland.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/bash.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/dash.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/fish.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/ksh.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/nu.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/tcsh.rules" \
+      "$out/etc/ananicy.d/00-default/Terminals & Shells/zsh.rules"
     sed -i -E '/"name"[[:space:]]*:[[:space:]]*"gnome-shell"/d' \
       "$out/etc/ananicy.d/00-default/DEs-and-WMs/gdm.rules"
     sed -i -E '/"name"[[:space:]]*:[[:space:]]*"ghostty"/d' \
