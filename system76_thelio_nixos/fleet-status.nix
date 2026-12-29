@@ -19,12 +19,16 @@ in
   systemd.user.services.fleet-status = {
     description = "Maintain Git remotes and publish Peter's fleet report";
     unitConfig.ConditionUser = "pmarreck";
+    # Long-running oneshot repo sweep must never block nixos-rebuild switch.
+    restartIfChanged = false;
+    stopIfChanged = false;
     environment.PATH = lib.mkForce runtimePath;
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "/home/pmarreck/dotfiles/bin/repo-maintenance";
       Nice = 10;
       IOSchedulingClass = "idle";
+      IOWeight = 10;
       TimeoutStartSec = "4h";
     };
   };

@@ -248,7 +248,10 @@ function M.collect(source)
 
 	local fsearch = source.timer("fsearch-update.timer")
 	fsearch.schedule = "03:30 daily"
-	health_services[#health_services + 1] = {id = "fsearch-timer", label = "FSearch database timer", state = fsearch.state, expected = "waiting", severity = "warning"}
+	fsearch.unit = probes.classify_unit(fsearch.load_state, fsearch.active_state)
+	-- Deliberate mask or disable is an operator choice, not a host fault; a
+	-- loaded timer that failed on its own still raises a warning.
+	health_services[#health_services + 1] = {id = "fsearch-timer", label = "FSearch database timer", state = fsearch.unit.healthy and "ok" or fsearch.unit.state, expected = "ok", severity = "warning"}
 
 	local memory = probes.parse_meminfo(assert(source.read("/proc/meminfo"), "cannot read meminfo"))
 	local disks = probes.parse_df(source.run("df") or "")

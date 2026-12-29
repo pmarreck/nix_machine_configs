@@ -96,15 +96,22 @@ in
   systemd.user.services.fsearch-update = {
     description = "Rebuild Peter's FSearch database";
     unitConfig.ConditionUser = "pmarreck";
+    # Long-running oneshot indexer must never block nixos-rebuild switch.
+    restartIfChanged = false;
+    stopIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "/home/pmarreck/Code/fsearch/result/bin/fsearch --update-database";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      IOWeight = 10;
     };
   };
 
   systemd.user.timers.fsearch-update = {
     description = "Rebuild Peter's FSearch database nightly";
-    wantedBy = [ "timers.target" ];
+    # Disabled for now while Peter reviews FSearch's exclusion list (7-13h daily rpool scan).
+    wantedBy = [ ];
     unitConfig.ConditionUser = "pmarreck";
     timerConfig = {
       OnCalendar = "*-*-* 03:30:00";
