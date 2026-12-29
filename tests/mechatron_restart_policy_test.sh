@@ -43,5 +43,21 @@ else
 	fail "expected $long_running to restart in place, got [$restart_in_place]"
 fi
 
+worker_policy="$({
+	nix eval --no-eval-cache --json "$FLAKE_REF#nixosConfigurations.thelio-nixos.config" --apply '
+		config: {
+			ciCpuQuota = config.systemd.slices."mechatron-prime-ci".sliceConfig.CPUQuota or null;
+			prefetchTimeout = config.systemd.services."mechatron-prime-worker@".environment.MECHATRON_PREFETCH_TIMEOUT_SECONDS or null;
+			coordRestart = config.systemd.services."mechatron-prime-worker".restartIfChanged or null;
+			laneRestart = config.systemd.services."mechatron-prime-worker@".restartIfChanged or null;
+		}
+	' 2>/dev/null
+})"
+if jq -e '.ciCpuQuota == "800%" and .prefetchTimeout == "300" and .coordRestart == false and .laneRestart == false' <<<"$worker_policy" >/dev/null 2>&1; then
+	pass 'Mechatron Prime CI slice (800%) and worker lanes (300s prefetch, restartIfChanged=false) match desired state'
+else
+	fail "Mechatron Prime worker policy mismatch: $worker_policy"
+fi
+
 printf '%d/%d assertions passed\n' "$((total - failures))" "$total"
 exit "$failures"

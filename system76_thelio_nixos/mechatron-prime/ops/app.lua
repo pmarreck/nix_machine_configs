@@ -43,8 +43,8 @@ function M.new(provider, clock, cache_seconds)
 		return provider.authorize_action and provider.authorize_action(request) or false
 	end
 
-	local function ci_history()
-		if provider.ci_history then return provider.ci_history() end
+	local function ci_history(filters)
+		if provider.ci_history then return provider.ci_history(filters) end
 		return {}
 	end
 

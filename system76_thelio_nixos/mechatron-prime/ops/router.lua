@@ -98,7 +98,7 @@ function M.dispatch(request, dependencies)
 		-- like a successful narrow query.
 		local filters, filter_error = probes.validate_ci_filters(request.query)
 		if not filters then return text_response(400, filter_error .. "\n") end
-		local history, reason = dependencies.ci_history()
+		local history, reason = dependencies.ci_history(filters)
 		if not history then
 			return text_response(503, "the result ledger is unavailable: " .. tostring(reason) .. "\n")
 		end

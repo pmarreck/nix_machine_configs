@@ -74,7 +74,7 @@ repository_lease=9
 worker_lease=8
 build_timeout="${MECHATRON_BUILD_TIMEOUT_SECONDS:-1800}"
 runtime_approvals="${MECHATRON_RUNTIME_APPROVALS_FILE:-/etc/mechatron-prime/runtime-approvals.json}"
-prefetch_timeout="${MECHATRON_PREFETCH_TIMEOUT_SECONDS:-60}"
+prefetch_timeout="${MECHATRON_PREFETCH_TIMEOUT_SECONDS:-300}"
 # The lane's own cgroup v2 directory, for stall snapshots around a failed
 # source fetch. MECHATRON_CGROUP_DIR overrides it for tests.
 lane_cgroup="${MECHATRON_CGROUP_DIR-}"

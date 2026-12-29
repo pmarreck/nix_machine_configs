@@ -31,7 +31,11 @@ rec {
   systemd.slices.mechatron-prime-ci = {
     description = "Shared CI orchestration budget";
     sliceConfig = {
-      CPUQuota = "200%";
+      # Unpacking a large repository (e.g. ~60k files / 744 MB) into Nix's Git
+      # tarball cache burns ~395 CPU-seconds in libgit2; 200% throttled every
+      # attempt past the prefetch timeout. 800% (8 cores) stays low-priority via
+      # CPUWeight=25 and Nice=10 while keeping large prefetches under ~80 s.
+      CPUQuota = "800%";
       CPUWeight = 25;
       MemoryHigh = "8G";
       MemoryMax = "12G";
@@ -76,6 +80,12 @@ rec {
 
   systemd.services.mechatron-prime-worker = {
     description = "Coordinate two Mechatron Prime CI workers";
+    # Both the coordinator and its template lanes (mechatron-prime-worker@) are
+    # Type=oneshot units that can run long CI builds. Skipping them on
+    # switch-to-configuration prevents a NixOS switch from aborting active CI
+    # jobs or blocking synchronously behind an in-flight oneshot build; the next
+    # queue event or 15-second reconcile timer starts the updated binary.
+    restartIfChanged = false;
     after = [ "network-online.target" "atticd.service" "nix-daemon.service" ];
     wants = [ "network-online.target" "atticd.service" ];
     # Some exact-commit flakes use Git-backed inputs during evaluation.  The
@@ -106,7 +116,10 @@ rec {
       MECHATRON_BADGE_DIR = badgeDirectory;
       MECHATRON_BUILD_TIMEOUT_SECONDS = "1800";
       MECHATRON_RUNTIME_APPROVALS_FILE = "/etc/mechatron-prime/runtime-approvals.json";
-      MECHATRON_PREFETCH_TIMEOUT_SECONDS = "60";
+      # Large source archives (~60k files / 744 MB) take ~77 s unthrottled to
+      # download, unpack, and hash into tarball-cache-v2; 300 s gives a ~4x
+      # margin while still bounding genuinely hung GitHub fetches.
+      MECHATRON_PREFETCH_TIMEOUT_SECONDS = "300";
       # Nix's fetcher cache under XDG_CACHE_HOME; the worker repacks it between
       # jobs. See docs/operations.md.
       MECHATRON_TARBALL_CACHE_DIR = "/var/lib/mechatron-prime/.cache/nix/tarball-cache-v2";

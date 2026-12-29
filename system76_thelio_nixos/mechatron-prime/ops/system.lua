@@ -34,7 +34,37 @@ local recent_ci_query = string.format([[SELECT %s FROM ci_runs ORDER BY finished
 -- and the query asks for one row PAST the bound so truncation is detectable
 -- rather than assumed.
 local ci_history_bound = 5000
-local ci_history_query = string.format([[SELECT %s FROM ci_runs ORDER BY finished_at DESC LIMIT %d;]], ci_run_columns, ci_history_bound + 1)
+local ci_history_query = string.format([=[SELECT %s FROM ci_runs ORDER BY finished_at DESC LIMIT %d;]=], ci_run_columns, ci_history_bound + 1)
+
+local function parameter_text(name, value)
+	-- Double-quote the dot-command token so sqlite3 preserves the inner SQL
+	-- single-quoted literal, preventing numeric coercion of hex SHAs such as
+	-- 0123456 or 0123e45.
+	local escaped = tostring(value):gsub("'", "''"):gsub("\\", "\\\\"):gsub('"', '\\"')
+	return string.format([=[.parameter set %s "'%s'"]=], name, escaped)
+end
+
+local function ci_history_query_for(filters)
+	local clauses = {}
+	local parameters = {}
+	if filters.project then
+		parameters[#parameters + 1] = parameter_text(":project", filters.project)
+		if filters.project:find("/", 1, true) then
+			clauses[#clauses + 1] = "lower(repository) = :project"
+		else
+			clauses[#clauses + 1] = "(lower(repository) = :project OR (length(repository) > length(:project) AND substr(lower(repository), length(repository) - length(:project)) = '/' || :project))"
+		end
+	end
+	if filters.commit then
+		parameters[#parameters + 1] = parameter_text(":commit", filters.commit)
+		clauses[#clauses + 1] = "substr(lower(commit_sha), 1, length(:commit)) = :commit"
+	end
+	if #clauses == 0 then return ci_history_query, nil end
+	local commands = {".parameter init"}
+	for _, parameter in ipairs(parameters) do commands[#commands + 1] = parameter end
+	local query = string.format([=[SELECT %s FROM ci_runs WHERE %s ORDER BY finished_at DESC LIMIT %d;]=], ci_run_columns, table.concat(clauses, " AND "), ci_history_bound + 1)
+	return query, commands
+end
 
 local function trim(text)
 	return (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -196,8 +226,15 @@ function M.new(adapter, options)
 	--- or nil and a reason -- NEVER an empty list on failure, because an empty
 	--- list is indistinguishable from a truthful empty ledger and that ambiguity
 	--- is how a failed read came to look like "no such run".
-	local function read_ledger(query)
-		local output, ok = timed({"sqlite3", "-json", "/var/lib/mechatron-prime/results.sqlite3", query})
+	local function read_ledger(query, parameter_commands)
+		local argv = {"sqlite3", "-bail", "-json", "-cmd", ".timeout 4000"}
+		for _, command in ipairs(parameter_commands or {}) do
+			argv[#argv + 1] = "-cmd"
+			argv[#argv + 1] = command
+		end
+		argv[#argv + 1] = "/var/lib/mechatron-prime/results.sqlite3"
+		argv[#argv + 1] = query
+		local output, ok = timed(argv)
 		if not ok then
 			return nil, trim(output) ~= "" and trim(output) or "the result ledger could not be read"
 		end
@@ -225,10 +262,14 @@ function M.new(adapter, options)
 	end
 
 	--- Return the newest-first ledger projection bounded independently of client
-	--- input; private paths and delivery identifiers never enter SQL.  Filtering
-	--- happens above this, over the rows returned here.
-	function system.ci_history()
-		local rows, reason = read_ledger(ci_history_query)
+	--- input; validated filters bind via sqlite3 parameters so request text
+	--- never enters SQL and commits older than the unfiltered guard remain
+	--- searchable across the whole ledger.
+	function system.ci_history(filters)
+		local normalized, filter_error = probes.validate_ci_filters(filters)
+		if not normalized then return nil, filter_error end
+		local query, parameter_commands = ci_history_query_for(normalized)
+		local rows, reason = read_ledger(query, parameter_commands)
 		if not rows then return nil, reason end
 		local truncated = #rows > ci_history_bound
 		while #rows > ci_history_bound do rows[#rows] = nil end

@@ -90,3 +90,4 @@ legacy Herdr TUI user-service retirement, 4096 shared CI slice `TasksMax`,
 accounting). The baseline receiver MIME-type divergence remains intact.
 
 - `5c51eac2e0e5f05ae68358d5b7699397b978af3a` (2026-12-25): batched single-eval multi-target CI worker (`scripts/target_batch.bash`, `scripts/worker.bash`, `nix/packages.nix`).
+- `1d67a7c00a56` / `cbfd7863780d` / `1bf1b7aecd61` / `79cfeec15afc` (2026-12-29): CI slice `CPUQuota=800%`, `MECHATRON_PREFETCH_TIMEOUT_SECONDS=300`, `restartIfChanged=false` on `mechatron-prime-worker` coordinator and lanes (`nixos/worker.nix`, `scripts/worker.bash`), SQL-pushed CI history filters and `sqlite3 -bail -cmd '.timeout 4000'` busy timeout for ops ledger reads (`ops/app.lua`, `ops/router.lua`, `ops/server.lua`, `ops/system.lua`), and `fsearch-update` throttling/pause + healthy-when-disabled ops classification (`nixos/ops.nix`, `ops/live.lua`). The baseline receiver MIME-type divergence remains intact.
