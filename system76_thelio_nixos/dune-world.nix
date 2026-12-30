@@ -92,6 +92,7 @@ in
     serviceConfig = {
       Type = "oneshot";
       WorkingDirectory = duneRoot;
+      ExecCondition = "${systemctl} --user is-active --quiet dune-world.service";
       ExecStart = "${world} backup create --label scheduled";
       ExecStartPost = "${world} backup prune";
       NoNewPrivileges = true;
@@ -121,6 +122,7 @@ in
     serviceConfig = {
       Type = "oneshot";
       WorkingDirectory = duneRoot;
+      ExecCondition = "${systemctl} --user is-active --quiet dune-world.service";
       ExecStart = "${world} backup verify latest";
       NoNewPrivileges = true;
       LockPersonality = true;
