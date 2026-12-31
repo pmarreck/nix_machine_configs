@@ -53,8 +53,8 @@ worker_policy="$({
 		}
 	' 2>/dev/null
 })"
-if jq -e '.ciCpuQuota == "800%" and .prefetchTimeout == "300" and .coordRestart == false and .laneRestart == false' <<<"$worker_policy" >/dev/null 2>&1; then
-	pass 'Mechatron Prime CI slice (800%) and worker lanes (300s prefetch, restartIfChanged=false) match desired state'
+if jq -e '.ciCpuQuota == "6400%" and .prefetchTimeout == "300" and .coordRestart == false and .laneRestart == false' <<<"$worker_policy" >/dev/null 2>&1; then
+	pass 'Mechatron Prime CI slice (6400%) and worker lanes (300s prefetch, restartIfChanged=false) match desired state'
 else
 	fail "Mechatron Prime worker policy mismatch: $worker_policy"
 fi

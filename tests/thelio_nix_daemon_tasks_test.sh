@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 
-# Effective Thelio contract for nix-daemon's task ceiling. On a 128-CPU host
-# with max-jobs=16 and cores=8, multi-threaded compiler invocations (such as
-# Zig 0.16, where `zig build -j<N>` caps concurrent build steps without
-# forwarding `-j` to child `zig` processes that each spawn ~127 threads) easily
-# exceed an 8192-task cgroup cap and trigger kernel fork rejections. Keep a
-# bounded fork-bomb ceiling sized above max-jobs * cores * 128 while preserving
-# the CPU and memory caps that protect desktop interactivity.
+# Effective Thelio CI-host contract for nix-daemon's CPU, memory, parallelism,
+# and task ceiling. On a 128-thread host with max-jobs=8 and cores=32, keep a
+# bounded fork-bomb ceiling sized above max-jobs * cores * 128 * 2 while
+# giving CI 120/128 threads and 80G/96G RAM with Nice=10 interactive preemption.
 
 set -u
 
@@ -59,34 +56,40 @@ max_jobs="$(jq -r '."max-jobs" // 0' <<< "$nix_out" 2>/dev/null)"
 cores="$(jq -r '.cores // 0' <<< "$nix_out" 2>/dev/null)"
 min_tasks=$(( max_jobs * cores * 128 * 2 ))
 
+if [ "$max_jobs" = '8' ] && [ "$cores" = '32' ]; then
+	pass 'nix.settings uses max-jobs=8 and cores=32 (4x single-derivation parallelism with bounded RAM fan-out)'
+else
+	fail "nix.settings must use max-jobs=8 and cores=32, got max-jobs='$max_jobs' cores='$cores'"
+fi
+
 if [[ "$tasks_max" =~ ^[0-9]+$ ]] && [ "$tasks_max" -ge "$min_tasks" ] && [ "$tasks_max" -le 131072 ]; then
 	pass "nix-daemon TasksMax ($tasks_max) gives >=2x headroom over ${max_jobs}x${cores}x128 while staying bounded"
 else
 	fail "nix-daemon TasksMax must be a bounded integer in [$min_tasks, 131072], got '$tasks_max'"
 fi
 
-if [ "$cpu_quota" = '8000%' ]; then
-	pass 'nix-daemon CPUQuota stays at 8000% (80 of 128 logical CPUs)'
+if [ "$cpu_quota" = '12000%' ]; then
+	pass 'nix-daemon CPUQuota is 12000% (120 of 128 logical CPUs)'
 else
-	fail "nix-daemon CPUQuota must remain 8000%, got '$cpu_quota'"
+	fail "nix-daemon CPUQuota must be 12000%, got '$cpu_quota'"
 fi
 
-if [ "$memory_high" = '48G' ]; then
-	pass 'nix-daemon MemoryHigh stays at 48G'
+if [ "$memory_high" = '80G' ]; then
+	pass 'nix-daemon MemoryHigh is 80G'
 else
-	fail "nix-daemon MemoryHigh must remain 48G, got '$memory_high'"
+	fail "nix-daemon MemoryHigh must be 80G, got '$memory_high'"
 fi
 
-if [ "$memory_max" = '64G' ]; then
-	pass 'nix-daemon MemoryMax stays at 64G'
+if [ "$memory_max" = '96G' ]; then
+	pass 'nix-daemon MemoryMax is 96G'
 else
-	fail "nix-daemon MemoryMax must remain 64G, got '$memory_max'"
+	fail "nix-daemon MemoryMax must be 96G, got '$memory_max'"
 fi
 
-if [ "$memory_swap_max" = '8G' ]; then
-	pass 'nix-daemon MemorySwapMax stays at 8G'
+if [ "$memory_swap_max" = '16G' ]; then
+	pass 'nix-daemon MemorySwapMax is 16G'
 else
-	fail "nix-daemon MemorySwapMax must remain 8G, got '$memory_swap_max'"
+	fail "nix-daemon MemorySwapMax must be 16G, got '$memory_swap_max'"
 fi
 
 if [ "$nice_val" = '10' ]; then

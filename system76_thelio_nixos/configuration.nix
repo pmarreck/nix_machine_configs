@@ -558,51 +558,39 @@ in
       # more booting speedup... for the next 2 lines, see: https://github.com/NixOS/nixpkgs/issues/41055
       modem-manager.enable = false;
       "dbus-org.freedesktop.ModemManager1".enable = false;
-      # ── Envelope so a CI build cannot starve the desktop ────────────────
-      # Peter, 2026-07-31: "Kicking off a CI build shouldn't completely slam my
-      # machine." Correct — and the fix is NOT where it looks.
+      # ── CI-first builder envelope with interactive preemption ─────────────
+      # Peter, 2026-12-31: Thelio is primarily a CI build host with occasional
+      # local development, so the old July desktop reserve (8000% CPU, 48G/64G
+      # RAM) left 48 of 128 threads idle and logged 151,930 CPU throttle periods
+      # (~110.8 CPU-hours) plus 6,298,236 MemoryHigh stalls (peak 54.3 GiB RAM,
+      # 8.0 GiB swap) over 7 days of uptime.
       #
-      # MEASURED (nixos-perf-review, during a live `nix build`): the Mechatron
-      # worker shells out to ordinary `nix build`, and the multi-user Nix
-      # daemon creates the builders — /proc/PID/cgroup placed the build shell
-      # and `make -j8` under /system.slice/nix-daemon.service, NOT the worker's
-      # cgroup. Limits on the worker unit would therefore constrain only its
-      # bash/jq orchestration and do NOTHING to the compilers. The envelope
-      # belongs here.
-      #
-      # Weights alone (what this block used to be) only help when a sibling
-      # cgroup is already contending; they never stop Nix occupying all 128
-      # threads when capacity is free. Host: 128 logical / 64 physical CPUs,
-      # nix max-jobs=16 x cores=8 = 128 nominal, previously CPUQuota=infinity,
-      # MemoryMax=infinity, TasksMax=1048576 — no ceiling at all.
-      #
-      # NB: these apply to ALL Nix builds, including Peter's manual ones.
+      # Actual Nix builders spawned by Mechatron Prime CI and local `nix build`
+      # run under /system.slice/nix-daemon.service. Keep Nice=10 and low weights
+      # so SSH and occasional desktop sessions preempt builds immediately at
+      # zero cost to CI when the host is otherwise idle, while capping CPU at
+      # 120/128 threads and RAM below physical capacity so a runaway build still
+      # cannot wedge SSH or OOM-kill the kernel/session.
       nix-daemon.serviceConfig = {
-        # 80 of 128 logical CPUs. Deliberately ABOVE the 64-CPU scheduler
-        # target so a derivation that oversubscribes (nix `cores` is advisory,
-        # not enforced) still cannot take the box, while reserving ~48 CPUs
-        # for the desktop.
-        CPUQuota = "8000%";
-        CPUWeight = 25; # was 50; yield harder to interactive work
+        # 120 of 128 logical CPUs (93.75%); reserves 8 threads for SSH, kernel,
+        # systemd, and occasional desktop responsiveness.
+        CPUQuota = "12000%";
+        CPUWeight = 25; # yield to interactive work whenever present
         Nice = 10;
-        # MemoryHigh is the throttle intended to bite; MemoryMax is the last
-        # line of defence. Observed daemon peak since boot was 16.7 GB, so
-        # there is substantial headroom.
-        MemoryHigh = "48G";
-        MemoryMax = "64G";
-        MemorySwapMax = "8G";
+        # 125.5 GiB physical RAM + 31.4 GiB zram0. Baseline OS/agents/ARC c_min
+        # uses ~20-24 GiB; 80G high / 96G max leaves ~29.5 GiB below physical
+        # RAM even at hard cap and absorbs transient overlap with agentbuilds.slice
+        # (32G) and mechatron-prime-ci.slice (16G) via zram0 without OOMing.
+        MemoryHigh = "80G";
+        MemoryMax = "96G";
+        MemorySwapMax = "16G";
         # Defence-in-depth only — ZFS cgroup I/O attribution is not trusted on
-        # this host (same reason PSI is unusable here).
-        IOWeight = 25; # was 50
-        # Sized for max-jobs=16 x cores=8 on a 128-CPU host with 4x burst
-        # margin, while keeping a bounded fork-bomb ceiling well below upstream
-        # Nix's 1048576. Measured 2026-11-28: 8192 hit 1,819 kernel fork
-        # rejections (pids.events: max 1819) during concurrent Zig builds
-        # because Zig 0.16 `zig build -j<N>` caps build-runner steps without
-        # forwarding `-j` to child `zig` compiler invocations, each of which
-        # spawns ~127 threads (host CPU count). CPUQuota and MemoryMax remain
-        # the primary desktop-protection caps.
-        TasksMax = 65536;
+        # this host.
+        IOWeight = 25;
+        # Sized above max-jobs=8 x cores=32 x 128 x 2 (= 65536) for multi-threaded
+        # Zig/Rust compiler bursts while keeping a bounded fork-bomb ceiling well
+        # below upstream Nix's 1048576.
+        TasksMax = 98304;
       };
 
       # Keep background store GC strictly below nix-daemon (Nice=10, CPUWeight=25,
@@ -614,21 +602,9 @@ in
         IOSchedulingClass = "idle";
       };
 
-      # ORCHESTRATION AND FLAKE EVALUATION ONLY — explicitly NOT a builder
-      # cap; see the note above. `nix build` evaluates the flake in this client
-      # cgroup before nix-daemon owns the builders. The former 512M/1G limits
-      # forced a 3.2 GiB NixOS evaluation into 2.6 GiB of HDD-backed swap and
-      # recorded 51,780 memory.high throttles on 2026-08-21.
-      mechatron-prime-worker.serviceConfig = {
-        CPUQuota = "200%";
-        CPUWeight = 25;
-        Nice = 10;
-        MemoryHigh = "8G";
-        MemoryMax = "12G";
-        MemorySwapMax = "1G";
-        IOWeight = 25;
-        TasksMax = 512;
-      };
+      # CI orchestration (flake eval, git unpack, attic push) is bounded once in
+      # mechatron-prime-ci.slice (mechatron-prime/nixos/worker.nix). Do not pin
+      # a redundant lower CPUQuota/TasksMax on mechatron-prime-worker.service.
       # Workaround for GNOME autologin: https://github.com/NixOS/nixpkgs/issues/103746#issuecomment-945091229
       "getty@tty1".enable = false;
       "autovt@tty1".enable = false;
@@ -2079,12 +2055,13 @@ in
       # 'max-jobs' apparently also sets the number of possible concurrent downloads
       # 'cores' is like the "make -j" option; note that some packages don't like concurrent builds,
       # but that's their responsibility to limit themselves, in that case.
-      # The Nix store and build directory now live on mirrored NVMe. Balance
-      # independent derivations against per-derivation build threads so the
-      # nominal scheduler budget matches this host's 128 hardware threads.
-      # Sixteen jobs also leave roughly 8 GiB of RAM per job at full occupancy.
-      max-jobs = 16;
-      cores = 8;
+      # The Nix store and build directory live on mirrored NVMe. On a 64-core /
+      # 128-thread CI host, give a single heavy derivation 32 threads (half the
+      # physical cores, 4x the old cores=8 cap) while capping concurrent jobs at
+      # 8 so 4+ derivations saturate nix-daemon's 120-thread CPUQuota and each
+      # concurrent build averages ~10 GiB inside the 80 GiB MemoryHigh budget.
+      max-jobs = 8;
+      cores = 32;
       # Build trees are as metadata-heavy as the store. Keep them on the
       # mirrored NVMe nixpool rather than creating churn on the HDD root.
       build-dir = "/nix/var/nix/builds";

@@ -26,24 +26,26 @@ in
 rec {
   environment.systemPackages = [ runtime.mechatronCi runtime.mechatronControl runtime.mechatronRuntime ];
 
-  # Both client/evaluator lanes share the former single-worker envelope.
-  # Actual Nix builders retain the independently configured daemon envelope.
+  # Both client/evaluator lanes share the CI orchestration envelope.
+  # Actual Nix builders retain the independently configured nix-daemon envelope.
   systemd.slices.mechatron-prime-ci = {
     description = "Shared CI orchestration budget";
     sliceConfig = {
-      # Unpacking a large repository (e.g. ~60k files / 744 MB) into Nix's Git
-      # tarball cache burns ~395 CPU-seconds in libgit2; 200% throttled every
-      # attempt past the prefetch timeout. 800% (8 cores) stays low-priority via
-      # CPUWeight=25 and Nice=10 while keeping large prefetches under ~80 s.
-      CPUQuota = "800%";
+      # On a 128-thread CI host, capping two concurrent lanes (Nix flake
+      # evaluation, libgit2 tarball unpacking, and attic zstd compression) at
+      # 800% starved orchestration; 6400% (64 threads, 32 per lane) removes
+      # orchestration throttling while staying low-priority via CPUWeight=25
+      # and Nice=10 and preventing a runaway eval loop from starving nix-daemon
+      # or SSH.
+      CPUQuota = "6400%";
       CPUWeight = 25;
-      MemoryHigh = "8G";
-      MemoryMax = "12G";
+      MemoryHigh = "12G";
+      MemoryMax = "16G";
       MemorySwapMax = "1G";
       IOWeight = 25;
-      # One locked nixpkgs unpack peaked at 1,055 tasks. Allow two
-      # concurrent fetches plus orchestration without raising CPU quota.
-      TasksMax = 4096;
+      # One locked nixpkgs unpack peaked at 1,055 tasks. Allow two concurrent
+      # fetch/eval/compression lanes generous headroom while staying bounded.
+      TasksMax = 8192;
     };
   };
 
