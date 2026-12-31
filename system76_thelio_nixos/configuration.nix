@@ -587,7 +587,7 @@ in
         # Defence-in-depth only — ZFS cgroup I/O attribution is not trusted on
         # this host.
         IOWeight = 25;
-        # Sized above max-jobs=8 x cores=32 x 128 x 2 (= 65536) for multi-threaded
+        # Sized above max-jobs=16 x cores=16 x 128 x 2 (= 65536) for multi-threaded
         # Zig/Rust compiler bursts while keeping a bounded fork-bomb ceiling well
         # below upstream Nix's 1048576.
         TasksMax = 98304;
@@ -2056,12 +2056,13 @@ in
       # 'cores' is like the "make -j" option; note that some packages don't like concurrent builds,
       # but that's their responsibility to limit themselves, in that case.
       # The Nix store and build directory live on mirrored NVMe. On a 64-core /
-      # 128-thread CI host, give a single heavy derivation 32 threads (half the
-      # physical cores, 4x the old cores=8 cap) while capping concurrent jobs at
-      # 8 so 4+ derivations saturate nix-daemon's 120-thread CPUQuota and each
-      # concurrent build averages ~10 GiB inside the 80 GiB MemoryHigh budget.
-      max-jobs = 8;
-      cores = 32;
+      # 128-thread CI host, keep max-jobs=16 per client so multi-target batches
+      # with single-threaded derivations never stall while doubling per-job
+      # parallelism to cores=16 (8 concurrent builds saturate nix-daemon's
+      # 120-thread CPUQuota; nix-daemon's 80G/96G cgroup memory cap protects
+      # host RAM rather than throttling job count).
+      max-jobs = 16;
+      cores = 16;
       # Build trees are as metadata-heavy as the store. Keep them on the
       # mirrored NVMe nixpool rather than creating churn on the HDD root.
       build-dir = "/nix/var/nix/builds";

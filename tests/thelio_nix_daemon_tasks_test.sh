@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Effective Thelio CI-host contract for nix-daemon's CPU, memory, parallelism,
-# and task ceiling. On a 128-thread host with max-jobs=8 and cores=32, keep a
+# and task ceiling. On a 128-thread host with max-jobs=16 and cores=16, keep a
 # bounded fork-bomb ceiling sized above max-jobs * cores * 128 * 2 while
 # giving CI 120/128 threads and 80G/96G RAM with Nice=10 interactive preemption.
 
@@ -56,10 +56,10 @@ max_jobs="$(jq -r '."max-jobs" // 0' <<< "$nix_out" 2>/dev/null)"
 cores="$(jq -r '.cores // 0' <<< "$nix_out" 2>/dev/null)"
 min_tasks=$(( max_jobs * cores * 128 * 2 ))
 
-if [ "$max_jobs" = '8' ] && [ "$cores" = '32' ]; then
-	pass 'nix.settings uses max-jobs=8 and cores=32 (4x single-derivation parallelism with bounded RAM fan-out)'
+if [ "$max_jobs" = '16' ] && [ "$cores" = '16' ]; then
+	pass 'nix.settings uses max-jobs=16 and cores=16 (preserves 16-slot batch concurrency with 2x per-job threads)'
 else
-	fail "nix.settings must use max-jobs=8 and cores=32, got max-jobs='$max_jobs' cores='$cores'"
+	fail "nix.settings must use max-jobs=16 and cores=16, got max-jobs='$max_jobs' cores='$cores'"
 fi
 
 if [[ "$tasks_max" =~ ^[0-9]+$ ]] && [ "$tasks_max" -ge "$min_tasks" ] && [ "$tasks_max" -le 131072 ]; then
