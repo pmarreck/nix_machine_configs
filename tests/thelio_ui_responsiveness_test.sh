@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Red/green verification of the five Thelio UI responsiveness fixes:
+# Red/green verification of the six Thelio UI responsiveness fixes:
 #   1. zramSwap (zstd, 25% RAM, priority 100 > NVMe swap -2)
 #   2. rotational-io.nix BFQ + nr_requests=256 udev rule ordered strictly AFTER
 #      NixOS's 99-local.rules zfs_member scheduler="none" override (for rotational=1 only)
@@ -10,6 +10,8 @@
 #      custom compiler-throttle & interactive-compositor rules)
 #   5. Bounded byte dirty writeback sysctls (64 MiB background / 256 MiB max)
 #      with legacy percentage ratio keys cleared.
+#   6. Transparent huge page defrag set to "defer" across reboots on Thelio only
+#      (leaving transparent_hugepage/enabled untouched at kernel default madvise).
 
 set -u
 
@@ -60,6 +62,8 @@ capture nix eval --no-eval-cache --json \
 			dirty_bytes = c.boot.kernel.sysctl."vm.dirty_bytes" or null;
 			dirty_background_bytes = c.boot.kernel.sysctl."vm.dirty_background_bytes" or null;
 		};
+		tmpfiles_rules = c.systemd.tmpfiles.rules;
+		kernel_params = c.boot.kernelParams;
 	}'
 if [ "$rc" -eq 0 ]; then
 	pass "thelio-nixos UI responsiveness config evaluates"
@@ -177,6 +181,29 @@ if jq -e '
 	pass "dirty writeback uses bounded byte caps (64 MiB / 256 MiB) with ratio keys cleared"
 else
 	fail "dirty writeback sysctls mismatch (got: $(jq -c .sysctl <<<"$out" 2>/dev/null))"
+fi
+
+# 6. Transparent huge page defrag=defer persisted on Thelio only (enabled left at default madvise)
+if jq -e '(.tmpfiles_rules | index("w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer") != null)' <<<"$out" >/dev/null 2>&1; then
+	pass "thelio-nixos persists transparent_hugepage/defrag=defer via systemd.tmpfiles.rules"
+else
+	fail "thelio-nixos missing transparent_hugepage/defrag=defer tmpfiles rule"
+fi
+if jq -e '([.kernel_params[] | select(startswith("transparent_hugepage="))] | length) == 0' <<<"$out" >/dev/null 2>&1; then
+	pass "thelio-nixos leaves transparent_hugepage/enabled at kernel default (no boot param override)"
+else
+	fail "thelio-nixos unexpectedly overrides transparent_hugepage= kernel param"
+fi
+
+fw_out=""; fw_err=""; fw_rc=0
+eval_out="$out"
+capture nix eval --no-eval-cache --json \
+	"path:$ROOT_DIR#nixosConfigurations.framework-nixos.config.systemd.tmpfiles.rules"
+fw_out="$out"; fw_err="$err"; fw_rc="$rc"; out="$eval_out"
+if [ "$fw_rc" -eq 0 ] && jq -e '([.[] | select(contains("transparent_hugepage/defrag"))] | length) == 0' <<<"$fw_out" >/dev/null 2>&1; then
+	pass "framework-nixos does not receive Thelio's transparent_hugepage/defrag tmpfiles rule"
+else
+	fail "framework-nixos THP defrag isolation check failed (rc=$fw_rc err=$fw_err)"
 fi
 
 printf '%d/%d assertions passed\n' "$((total - failures))" "$total"

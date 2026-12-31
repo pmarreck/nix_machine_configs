@@ -142,4 +142,13 @@ in
       { name = "ghostty"; type = "thelio-interactive"; }
     ];
   };
+
+  # 6. Keep transparent huge page compaction off the synchronous fault path.
+  # On fragmented free memory, madvise causes tens of thousands of synchronous
+  # compact_stall/compact_fail events and elevates memory PSI even with >50 GiB
+  # available; defer shifts compaction to kcompactd in the background while
+  # leaving transparent_hugepage/enabled at the kernel default [madvise].
+  systemd.tmpfiles.rules = [
+    "w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer"
+  ];
 }
